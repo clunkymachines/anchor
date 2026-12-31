@@ -56,6 +56,12 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, err
 	}
 
+	if cfg.Dialect == DialectSQLite {
+		if cfg.DSN, err = sqliteDSN(cfg.DSN); err != nil {
+			return nil, err
+		}
+	}
+
 	// The write handle is the primary connection pool. PostgreSQL uses it for all queries.
 	writeDB, err := sql.Open(driverName, cfg.DSN)
 	if err != nil {
@@ -85,16 +91,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		store.readDB.SetMaxOpenConns(sqliteReadMaxOpenConns)
 		store.writeDB.SetMaxOpenConns(1)
 
-		// Pragmas are connection-local, so apply them to both pools.
-		if err := configureSQLite(ctx, store.writeDB); err != nil {
+		if err := enableSQLiteWAL(ctx, store.writeDB); err != nil {
 			store.Close()
 			return nil, err
-		}
-		if store.readDB != store.writeDB {
-			if err := configureSQLite(ctx, store.readDB); err != nil {
-				store.Close()
-				return nil, err
-			}
 		}
 	}
 
@@ -115,6 +114,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		store.Close()
 		return nil, err
 	}
+	if cfg.Dialect == DialectSQLite {
+		store.logForeignKeyViolations(ctx)
+	}
 
 	return store, nil
 }
@@ -126,27 +128,6 @@ func (s *Store) Close() error {
 	}
 
 	return errors.Join(s.readDB.Close(), s.writeDB.Close())
-}
-
-func configureSQLite(ctx context.Context, db *sql.DB) error {
-	pragmas := []string{
-		// SQLite leaves foreign key checks off by default and applies this per connection.
-		"PRAGMA foreign_keys = ON;",
-		// WAL gives better web-server concurrency because readers do not block the writer.
-		"PRAGMA journal_mode = WAL;",
-		// NORMAL is the usual durability/performance tradeoff when WAL is enabled.
-		"PRAGMA synchronous = NORMAL;",
-		// Wait briefly for a locked database instead of failing immediately under load.
-		"PRAGMA busy_timeout = 5000;",
-	}
-
-	for _, pragma := range pragmas {
-		if _, err := db.ExecContext(ctx, pragma); err != nil {
-			return fmt.Errorf("configure sqlite: %w", err)
-		}
-	}
-
-	return nil
 }
 
 func (d Dialect) driverName() (string, error) {
