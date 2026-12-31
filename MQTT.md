@@ -221,7 +221,7 @@ Anchor can connect to the broker as an internal MQTT client. An Anchor admin con
 - QoS `0`, `1`, or `2`
 - Active state
 
-Saving an active configuration connects the client immediately. Saving an inactive configuration disconnects it. When using Anchor's Mosquitto auth callbacks, the configured username and password are automatically accepted by Anchor's `/mqtt/auth` endpoint for the internal client.
+Saving an active configuration connects the client immediately. Saving an inactive configuration disconnects it. When using Anchor's Mosquitto auth callbacks, the configured username and password are automatically accepted by Anchor's authentication callback for the internal client.
 
 The internal client is allowed to:
 
@@ -261,6 +261,24 @@ auth_opt_http_method POST
 ```
 
 Anchor accepts both JSON and form encoded callback requests.
+
+### Restrict the callbacks to the broker
+
+By default, anyone who can reach Anchor can call these endpoints, for example to test MQTT passwords. Set a secret of at least 24 letters, digits, `-` or `_`:
+
+```sh
+ANCHOR_MQTT_CALLBACK_SECRET="$(openssl rand -hex 32)"
+```
+
+Then put the same value in the callback paths:
+
+```conf
+auth_opt_http_getuser_uri /mqtt/YOUR_SECRET/auth
+auth_opt_http_superuser_uri /mqtt/YOUR_SECRET/superuser
+auth_opt_http_aclcheck_uri /mqtt/YOUR_SECRET/acl
+```
+
+Once the secret is set, Anchor no longer serves the paths without it: change both configurations together, or devices cannot connect. The secret is part of the URL, so it appears in the access logs of any proxy between the broker and Anchor.
 
 Mosquitto access values interpreted by Anchor:
 

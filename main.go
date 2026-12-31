@@ -54,6 +54,12 @@ func main() {
 		slog.Warn("anyone can download firmware while ANCHOR_FOTA_ALLOW_UNSIGNED is set; unset it once the tasks sent before the upgrade are finished")
 	}
 
+	mqttCallbackSecret := os.Getenv("ANCHOR_MQTT_CALLBACK_SECRET")
+	if err := web.ValidateMQTTCallbackSecret(mqttCallbackSecret); err != nil {
+		slog.Error("configure MQTT callbacks", "err", err)
+		os.Exit(1)
+	}
+
 	mqttManager := mqtt.NewManager(store, fotaURLs, slog.Default())
 	if err := mqttManager.Start(ctx); err != nil {
 		slog.Error("start mqtt integration", "err", err)
@@ -75,6 +81,7 @@ func main() {
 	server := newHTTPServer(envOrDefault("ANCHOR_HTTP_ADDR", defaultHTTPAddr), web.NewServer(store, web.ServerConfig{
 		FOTAURLs:               fotaURLs,
 		AllowUnsignedFirmware:  allowUnsignedFirmware,
+		MQTTCallbackSecret:     mqttCallbackSecret,
 		CVEScanWorkerEnabled:   true,
 		CVEScannerPath:         os.Getenv("ANCHOR_GRYPE_PATH"),
 		MQTTIntegrationRuntime: mqttManager,

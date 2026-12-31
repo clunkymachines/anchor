@@ -276,6 +276,7 @@ func (s *Server) integrationsPageDataFor(shell shellPageData, config domain.MQTT
 	connectionLabel, connectionClass := mqttConnectionStatusView(connectionStatus.State)
 
 	return integrationsPageData{
+		MQTTCallbackPrefix:        s.mqttCallbackPrefix(),
 		Shell:                     shell,
 		MQTT:                      config,
 		MQTTFormError:             formError,

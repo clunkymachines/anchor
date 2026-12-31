@@ -174,6 +174,7 @@ Anchor reads application and bootstrap settings from environment variables:
 | `ANCHOR_ADMIN_PASSWORD` | random | Bootstrap administrator password; when unset, a random one is printed once in the log |
 | `ANCHOR_FOTA_DOWNLOAD_BASE_URL` | none | Absolute public HTTP(S) URL used in relayed API and CoAP FOTA tasks |
 | `ANCHOR_FOTA_ALLOW_UNSIGNED` | `false` | Keep serving firmware to anyone from the unsigned URLs sent by older versions; see [Upgrading](#upgrading) |
+| `ANCHOR_MQTT_CALLBACK_SECRET` | none | Secret in the path of the Mosquitto callbacks, so that only the broker can call them; see [MQTT.md](MQTT.md#restrict-the-callbacks-to-the-broker) |
 | `ANCHOR_GRYPE_PATH` | `grype` from `PATH` | Grype executable used for CVE scans |
 | `ANCHOR_COAP_ENABLED` | unset/disabled | Enable the CoAP frontend integration |
 | `ANCHOR_COAP_FRONTEND_URL` | unset | Private HTTP base URL of `coap-frontend` |

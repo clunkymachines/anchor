@@ -64,6 +64,7 @@ type Server struct {
 	cveScanWorker          CVEScanWorker
 	releaseStorageDir      string
 	fotaURLs               *fota.URLs
+	mqttCallbackSecret     string
 	allowUnsignedFirmware  bool
 	coAP                   atomic.Pointer[coAPSettings]
 	coAPInvalidator        CoAPCredentialInvalidator
@@ -98,6 +99,9 @@ type ServerConfig struct {
 	// FOTAURLs signs the firmware URLs sent to devices. Without it, FOTA tasks
 	// cannot be sent and only signed-in users can download firmware.
 	FOTAURLs *fota.URLs
+	// MQTTCallbackSecret is part of the broker callback paths when it is set. It
+	// must pass ValidateMQTTCallbackSecret.
+	MQTTCallbackSecret string
 	// AllowUnsignedFirmware keeps serving the public URLs sent by older versions.
 	AllowUnsignedFirmware  bool
 	CoAPInternalToken      string
@@ -174,6 +178,7 @@ type integrationsPageData struct {
 	MQTTConnectionStatusClass string
 	MQTTConnectionReason      string
 	MQTTConnectionUpdatedAt   string
+	MQTTCallbackPrefix        string
 	PasswordConfigured        bool
 	CoAP                      domain.CoAPIntegrationConfig
 	CoAPFormError             string
@@ -652,6 +657,7 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 		releaseStorageDir:      config.ReleaseStorageDir,
 		fotaURLs:               config.FOTAURLs,
 		allowUnsignedFirmware:  config.AllowUnsignedFirmware,
+		mqttCallbackSecret:     config.MQTTCallbackSecret,
 		coAPInvalidator:        config.CoAPInvalidator,
 	}
 	if server.taskPublisher == nil && server.mqttIntegrationRuntime != nil {
@@ -768,9 +774,7 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 	mux.Handle("POST /internal/coap/v1/devices/{deviceID}/tasks/{taskID}/operations", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPOperation)))
 	mux.Handle("PUT /internal/coap/v1/devices/{deviceID}/tasks/{taskID}/status", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPTaskStatus)))
 	mux.Handle("GET /internal/coap/v1/devices/{deviceID}/tasks/pending", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPPendingTask)))
-	mux.Handle("POST /mqtt/auth", limitMQTTCallbackBody(server.mqttAuth))
-	mux.Handle("POST /mqtt/superuser", limitMQTTCallbackBody(server.mqttSuperuser))
-	mux.Handle("POST /mqtt/acl", limitMQTTCallbackBody(server.mqttACL))
+	server.registerMQTTCallbacks(mux)
 
 	return protectHTTP(mux)
 }
