@@ -24,6 +24,19 @@ func (s *Store) UserCount(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+// AdminCount returns the number of global Anchor administrators.
+func (s *Store) AdminCount(ctx context.Context) (int, error) {
+	query := `SELECT COUNT(*) FROM app_users WHERE is_admin = 1`
+	if s.isPostgres() {
+		query = `SELECT COUNT(*) FROM app_users WHERE is_admin`
+	}
+	var count int
+	if err := s.readDB.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (s *Store) CreateUser(ctx context.Context, user domain.User) (int64, error) {
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {

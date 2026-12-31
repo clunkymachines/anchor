@@ -50,6 +50,8 @@ Open [http://localhost:8080](http://localhost:8080) and sign in with:
 
 Anchor creates `anchor.db`, the administrator account, and a personal organisation on the first run. Bootstrap account settings only apply when creating the first user, so set them before starting with a new database.
 
+On an existing database, `ANCHOR_ADMIN_EMAIL` only recovers an instance that has no Anchor administrator left: the account with that address becomes administrator at the next start. It never promotes a second administrator.
+
 For a disposable local start, the default password is `anchor`. Do not use that default outside local development.
 
 ## Builds and GitHub Releases
@@ -167,7 +169,7 @@ Anchor reads application and bootstrap settings from environment variables:
 | `ANCHOR_DB_DIALECT` | `sqlite` | `sqlite`, `postgres`, or `postgresql` |
 | `ANCHOR_DB_PATH` | `anchor.db` | SQLite database path |
 | `ANCHOR_DB_DSN` | none | Database DSN; required for PostgreSQL |
-| `ANCHOR_ADMIN_EMAIL` | `admin@anchor.local` | Bootstrap administrator email |
+| `ANCHOR_ADMIN_EMAIL` | `admin@anchor.local` | Email of the first administrator; also restores administrator rights to that account when none is left |
 | `ANCHOR_ADMIN_NAME` | `Anchor Admin` | Bootstrap administrator display name |
 | `ANCHOR_ADMIN_PASSWORD` | `anchor` | Bootstrap administrator password |
 | `ANCHOR_FOTA_DOWNLOAD_BASE_URL` | none | Absolute public HTTP(S) URL used in relayed API and CoAP FOTA tasks |
