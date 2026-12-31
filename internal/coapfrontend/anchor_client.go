@@ -15,13 +15,26 @@ import (
 	"anchor/internal/coapapi"
 )
 
+// ErrCredentialRevoked means the credential a device authenticated with is no
+// longer valid, so its association must be closed.
+var ErrCredentialRevoked = errors.New("device credential is revoked")
+
+// AuthenticatedDevice identifies a device together with the credential revision
+// it used to open its association.
+type AuthenticatedDevice struct {
+	ID                 string
+	CredentialRevision int64
+}
+
+// AnchorClient calls Anchor's internal API. The methods that act for a device
+// return ErrCredentialRevoked when its credential is no longer valid.
 type AnchorClient interface {
 	ResolveCredentials(context.Context, string) (coapapi.CredentialResolveResponse, error)
-	Activity(context.Context, string, coapapi.ActivityRequest) error
-	Telemetry(context.Context, string, coapapi.TelemetryRequest) error
-	Operation(context.Context, string, int64, coapapi.OperationResultRequest) error
-	TaskStatus(context.Context, string, int64, coapapi.TaskStatusRequest) error
-	PendingTask(context.Context, string) (coapapi.TaskProjection, bool, error)
+	Activity(context.Context, AuthenticatedDevice, coapapi.ActivityRequest) error
+	Telemetry(context.Context, AuthenticatedDevice, coapapi.TelemetryRequest) error
+	Operation(context.Context, AuthenticatedDevice, int64, coapapi.OperationResultRequest) error
+	TaskStatus(context.Context, AuthenticatedDevice, int64, coapapi.TaskStatusRequest) error
+	PendingTask(context.Context, AuthenticatedDevice) (coapapi.TaskProjection, bool, error)
 }
 
 type HTTPAnchorClient struct {
@@ -44,7 +57,7 @@ func NewHTTPAnchorClient(baseURL, token string, client *http.Client) (*HTTPAncho
 	return &HTTPAnchorClient{baseURL: strings.TrimRight(baseURL, "/"), token: token, client: client}, nil
 }
 
-func (c *HTTPAnchorClient) do(ctx context.Context, method, path string, in, out any) (int, error) {
+func (c *HTTPAnchorClient) do(ctx context.Context, method, path string, credentialRevision int64, in, out any) (int, error) {
 	var body io.Reader
 	if in != nil {
 		encoded, err := json.Marshal(in)
@@ -62,11 +75,17 @@ func (c *HTTPAnchorClient) do(ctx context.Context, method, path string, in, out 
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if credentialRevision > 0 {
+		req.Header.Set(coapapi.CredentialRevisionHeader, strconv.FormatInt(credentialRevision, 10))
+	}
 	res, err := c.client.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden && errorCode(res.Body) == coapapi.CredentialRevokedCode {
+		return res.StatusCode, ErrCredentialRevoked
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return res.StatusCode, fmt.Errorf("Anchor returned HTTP %d", res.StatusCode)
 	}
@@ -85,30 +104,47 @@ func (c *HTTPAnchorClient) do(ctx context.Context, method, path string, in, out 
 	return res.StatusCode, nil
 }
 
+func errorCode(body io.Reader) string {
+	var response struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 4<<10)).Decode(&response); err != nil {
+		return ""
+	}
+	return response.Error.Code
+}
+
+// deviceCall sends a request for one device, with the credential it used.
+func (c *HTTPAnchorClient) deviceCall(ctx context.Context, method string, device AuthenticatedDevice, path string, in, out any) (int, error) {
+	return c.do(ctx, method, coapapi.VersionPrefix+"/devices/"+url.PathEscape(device.ID)+path, device.CredentialRevision, in, out)
+}
+
 func (c *HTTPAnchorClient) ResolveCredentials(ctx context.Context, identity string) (coapapi.CredentialResolveResponse, error) {
 	var out coapapi.CredentialResolveResponse
-	_, err := c.do(ctx, http.MethodPost, coapapi.ResolveCredentialsPath, coapapi.CredentialResolveRequest{PSKIdentity: identity}, &out)
+	_, err := c.do(ctx, http.MethodPost, coapapi.ResolveCredentialsPath, 0, coapapi.CredentialResolveRequest{PSKIdentity: identity}, &out)
 	return out, err
 }
-func (c *HTTPAnchorClient) Activity(ctx context.Context, deviceID string, in coapapi.ActivityRequest) error {
-	_, err := c.do(ctx, http.MethodPost, coapapi.VersionPrefix+"/devices/"+url.PathEscape(deviceID)+"/activity", in, nil)
+func (c *HTTPAnchorClient) Activity(ctx context.Context, device AuthenticatedDevice, in coapapi.ActivityRequest) error {
+	_, err := c.deviceCall(ctx, http.MethodPost, device, "/activity", in, nil)
 	return err
 }
-func (c *HTTPAnchorClient) Telemetry(ctx context.Context, deviceID string, in coapapi.TelemetryRequest) error {
-	_, err := c.do(ctx, http.MethodPost, coapapi.VersionPrefix+"/devices/"+url.PathEscape(deviceID)+"/telemetry", in, nil)
+func (c *HTTPAnchorClient) Telemetry(ctx context.Context, device AuthenticatedDevice, in coapapi.TelemetryRequest) error {
+	_, err := c.deviceCall(ctx, http.MethodPost, device, "/telemetry", in, nil)
 	return err
 }
-func (c *HTTPAnchorClient) Operation(ctx context.Context, deviceID string, taskID int64, in coapapi.OperationResultRequest) error {
-	_, err := c.do(ctx, http.MethodPost, coapapi.VersionPrefix+"/devices/"+url.PathEscape(deviceID)+"/tasks/"+strconv.FormatInt(taskID, 10)+"/operations", in, nil)
+func (c *HTTPAnchorClient) Operation(ctx context.Context, device AuthenticatedDevice, taskID int64, in coapapi.OperationResultRequest) error {
+	_, err := c.deviceCall(ctx, http.MethodPost, device, "/tasks/"+strconv.FormatInt(taskID, 10)+"/operations", in, nil)
 	return err
 }
-func (c *HTTPAnchorClient) TaskStatus(ctx context.Context, deviceID string, taskID int64, in coapapi.TaskStatusRequest) error {
-	_, err := c.do(ctx, http.MethodPut, coapapi.VersionPrefix+"/devices/"+url.PathEscape(deviceID)+"/tasks/"+strconv.FormatInt(taskID, 10)+"/status", in, nil)
+func (c *HTTPAnchorClient) TaskStatus(ctx context.Context, device AuthenticatedDevice, taskID int64, in coapapi.TaskStatusRequest) error {
+	_, err := c.deviceCall(ctx, http.MethodPut, device, "/tasks/"+strconv.FormatInt(taskID, 10)+"/status", in, nil)
 	return err
 }
-func (c *HTTPAnchorClient) PendingTask(ctx context.Context, deviceID string) (coapapi.TaskProjection, bool, error) {
+func (c *HTTPAnchorClient) PendingTask(ctx context.Context, device AuthenticatedDevice) (coapapi.TaskProjection, bool, error) {
 	var out coapapi.TaskProjection
-	status, err := c.do(ctx, http.MethodGet, coapapi.VersionPrefix+"/devices/"+url.PathEscape(deviceID)+"/tasks/pending", nil, &out)
+	status, err := c.deviceCall(ctx, http.MethodGet, device, "/tasks/pending", nil, &out)
 	if err != nil {
 		return out, false, err
 	}

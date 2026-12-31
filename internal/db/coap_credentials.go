@@ -197,6 +197,20 @@ func (s *Store) LoadCoAPCredentialSummary(ctx context.Context, deviceID string, 
 	return out, err
 }
 
+// CoAPCredentialRevision returns the current revision of a device's credential
+// and whether it is enabled.
+func (s *Store) CoAPCredentialRevision(ctx context.Context, deviceID string) (revision int64, enabled bool, err error) {
+	query := `SELECT revision, enabled FROM coap_credentials WHERE device_id = ?`
+	if s.isPostgres() {
+		query = numberedPlaceholders(query)
+	}
+	err = s.readDB.QueryRowContext(ctx, query, deviceID).Scan(&revision, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	return revision, enabled, err
+}
+
 func (s *Store) ResolveCoAPCredential(ctx context.Context, identity string) (domain.CoAPResolvedCredential, error) {
 	query := `SELECT c.device_id, d.organisation_id, c.psk_identity, c.psk, c.revision, c.enabled, c.created_at, c.updated_at, m.expected_heartbeat_seconds, m.expected_protocol FROM coap_credentials c JOIN devices d ON d.id = c.device_id JOIN device_models m ON m.id = d.device_model_id AND m.organisation_id = d.organisation_id WHERE c.psk_identity = ? AND c.enabled = 1`
 	args := []any{identity}

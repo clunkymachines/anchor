@@ -27,6 +27,10 @@ type Association struct {
 	Dispatch           *sync.Mutex
 }
 
+func (a *Association) ref() AuthenticatedDevice {
+	return AuthenticatedDevice{ID: a.DeviceID, CredentialRevision: a.CredentialRevision}
+}
+
 type Registry struct {
 	mu             sync.Mutex
 	max            int

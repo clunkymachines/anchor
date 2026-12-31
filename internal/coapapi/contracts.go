@@ -11,6 +11,17 @@ const (
 	ActivityPathPrefix     = VersionPrefix + "/devices/"
 )
 
+// CredentialRevisionHeader carries the credential revision a device used to
+// authenticate, on every request the frontend makes for that device. Anchor
+// refuses the request with CredentialRevokedCode when the credential has been
+// disabled, replaced or removed since. It is a header rather than a JSON field
+// so that either side can be upgraded first: an older frontend does not send it
+// and an older Anchor ignores it.
+const (
+	CredentialRevisionHeader = "X-Anchor-CoAP-Credential-Revision"
+	CredentialRevokedCode    = "credential_revoked"
+)
+
 type CredentialResolveRequest struct {
 	PSKIdentity string `json:"psk_identity"`
 }

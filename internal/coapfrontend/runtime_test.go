@@ -44,26 +44,28 @@ type fakeAnchor struct {
 func (f *fakeAnchor) ResolveCredentials(context.Context, string) (coapapi.CredentialResolveResponse, error) {
 	return f.credential, nil
 }
-func (f *fakeAnchor) Activity(context.Context, string, coapapi.ActivityRequest) error { return nil }
-func (f *fakeAnchor) Telemetry(context.Context, string, coapapi.TelemetryRequest) error {
+func (f *fakeAnchor) Activity(context.Context, AuthenticatedDevice, coapapi.ActivityRequest) error {
+	return nil
+}
+func (f *fakeAnchor) Telemetry(context.Context, AuthenticatedDevice, coapapi.TelemetryRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.telemetry++
 	return nil
 }
-func (f *fakeAnchor) Operation(_ context.Context, _ string, _ int64, in coapapi.OperationResultRequest) error {
+func (f *fakeAnchor) Operation(_ context.Context, _ AuthenticatedDevice, _ int64, in coapapi.OperationResultRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.operations = append(f.operations, in)
 	return nil
 }
-func (f *fakeAnchor) TaskStatus(_ context.Context, _ string, _ int64, in coapapi.TaskStatusRequest) error {
+func (f *fakeAnchor) TaskStatus(_ context.Context, _ AuthenticatedDevice, _ int64, in coapapi.TaskStatusRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statuses = append(f.statuses, in)
 	return nil
 }
-func (f *fakeAnchor) PendingTask(context.Context, string) (coapapi.TaskProjection, bool, error) {
+func (f *fakeAnchor) PendingTask(context.Context, AuthenticatedDevice) (coapapi.TaskProjection, bool, error) {
 	return coapapi.TaskProjection{}, false, nil
 }
 

@@ -42,6 +42,11 @@ type authenticatedDevice struct {
 	CIDNegotiated  bool
 	CIDLength      int
 }
+
+func (d authenticatedDevice) ref() AuthenticatedDevice {
+	return AuthenticatedDevice{ID: d.DeviceID, CredentialRevision: d.Revision}
+}
+
 type authContextKey struct{}
 
 type Runtime struct {
@@ -224,7 +229,7 @@ func (r *Runtime) onNewConnection(cc *client.Conn) {
 	go func() {
 		activityCtx, stop := context.WithTimeout(connCtx, r.config.HTTPTimeout)
 		defer stop()
-		_ = r.anchor.Activity(activityCtx, device.DeviceID, coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "authenticated"})
+		r.closeIfRevoked(device.ref(), r.anchor.Activity(activityCtx, device.ref(), coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "authenticated"}))
 		r.reconcile(connCtx, device.DeviceID)
 	}()
 }
@@ -268,7 +273,7 @@ func (r *Runtime) handleDeviceRequest(w *responsewriter.ResponseWriter[*client.C
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), r.config.HTTPTimeout)
 		defer cancel()
-		_ = r.anchor.Activity(ctx, device.DeviceID, coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "request"})
+		r.closeIfRevoked(device.ref(), r.anchor.Activity(ctx, device.ref(), coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "request"}))
 	}()
 	if req.Type() != message.Confirmable {
 		r.metrics.requestsRejected.Add(1)
@@ -296,9 +301,9 @@ func (r *Runtime) handleDeviceRequest(w *responsewriter.ResponseWriter[*client.C
 		}
 		ctx, cancel := context.WithTimeout(req.Context(), r.config.HTTPTimeout)
 		defer cancel()
-		err = r.anchor.Telemetry(ctx, device.DeviceID, coapapi.TelemetryRequest{Method: "POST", Path: path, ContentFormat: "application/cbor", CorrelationID: correlationID(), TimestampMS: time.Now().UnixMilli(), Payload: body})
+		err = r.anchor.Telemetry(ctx, device.ref(), coapapi.TelemetryRequest{Method: "POST", Path: path, ContentFormat: "application/cbor", CorrelationID: correlationID(), TimestampMS: time.Now().UnixMilli(), Payload: body})
 		if err != nil {
-			r.respond(w, codes.ServiceUnavailable)
+			r.respondAnchorError(w, device, err)
 			return
 		}
 		r.respond(w, codes.Changed)
@@ -310,8 +315,8 @@ func (r *Runtime) handleDeviceRequest(w *responsewriter.ResponseWriter[*client.C
 		}
 		ctx, cancel := context.WithTimeout(req.Context(), r.config.HTTPTimeout)
 		defer cancel()
-		if err := r.anchor.Activity(ctx, device.DeviceID, coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "heartbeat"}); err != nil {
-			r.respond(w, codes.ServiceUnavailable)
+		if err := r.anchor.Activity(ctx, device.ref(), coapapi.ActivityRequest{TimestampMS: time.Now().UnixMilli(), Reason: "heartbeat"}); err != nil {
+			r.respondAnchorError(w, device, err)
 			return
 		}
 		r.respond(w, codes.Changed)
@@ -353,14 +358,36 @@ func (r *Runtime) handleTaskStatus(w *responsewriter.ResponseWriter[*client.Conn
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), r.config.HTTPTimeout)
 	defer cancel()
-	if err := r.anchor.TaskStatus(ctx, device.DeviceID, taskID, coapapi.TaskStatusRequest{Status: payload.Status, Message: payload.Message}); err != nil {
-		r.respond(w, codes.ServiceUnavailable)
+	if err := r.anchor.TaskStatus(ctx, device.ref(), taskID, coapapi.TaskStatusRequest{Status: payload.Status, Message: payload.Message}); err != nil {
+		r.respondAnchorError(w, device, err)
 		return
 	}
 	r.respond(w, codes.Changed)
 	if payload.Status == domain.TaskStatusSuccess || payload.Status == domain.TaskStatusFailure {
 		go r.reconcile(context.Background(), device.DeviceID)
 	}
+}
+
+func (r *Runtime) respondAnchorError(w *responsewriter.ResponseWriter[*client.Conn], device authenticatedDevice, err error) {
+	if errors.Is(err, ErrCredentialRevoked) {
+		r.metrics.requestsRejected.Add(1)
+		r.respond(w, codes.Unauthorized)
+		r.closeIfRevoked(device.ref(), err)
+		return
+	}
+	r.respond(w, codes.ServiceUnavailable)
+}
+
+// closeIfRevoked closes the association of a device whose credential Anchor no
+// longer accepts. An association opened since with a newer credential stays.
+func (r *Runtime) closeIfRevoked(device AuthenticatedDevice, err error) bool {
+	if !errors.Is(err, ErrCredentialRevoked) {
+		return false
+	}
+	if r.registry.Invalidate(device.ID, device.CredentialRevision+1, false) {
+		r.logger.Warn("closed CoAP association with a revoked credential", "device_id", device.ID, "credential_revision", device.CredentialRevision)
+	}
+	return true
 }
 
 func (r *Runtime) respond(w *responsewriter.ResponseWriter[*client.Conn], code codes.Code) {
@@ -476,8 +503,9 @@ func (r *Runtime) reconcile(ctx context.Context, deviceID string) {
 		return
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, r.config.HTTPTimeout)
-	task, found, err := r.anchor.PendingTask(queryCtx, deviceID)
+	task, found, err := r.anchor.PendingTask(queryCtx, a.ref())
 	cancel()
+	r.closeIfRevoked(a.ref(), err)
 	if err != nil || !found {
 		a.Dispatch.Unlock()
 		return
@@ -485,16 +513,27 @@ func (r *Runtime) reconcile(ctx context.Context, deviceID string) {
 	go r.executeLocked(a, task)
 }
 func (r *Runtime) execute(a *Association, task coapapi.TaskProjection) {
+	// Anchor may have revoked the credential while it could not reach this
+	// frontend. The task must not go to a device that is no longer trusted; it
+	// stays pending in Anchor for the next association.
+	ctx, cancel := context.WithTimeout(context.Background(), r.config.HTTPTimeout)
+	_, _, err := r.anchor.PendingTask(ctx, a.ref())
+	cancel()
+	if r.closeIfRevoked(a.ref(), err) {
+		a.Dispatch.Unlock()
+		r.recordDispatchOutcome(1)
+		return
+	}
 	status, msg, failed := r.executeTask(a, task)
 	a.Dispatch.Unlock()
-	r.setTaskStatus(a.DeviceID, task.ID, status, msg)
+	r.setTaskStatus(a.ref(), task.ID, status, msg)
 	r.recordDispatchOutcome(failed)
 	r.logger.Info("CoAP task dispatch finished", "device_id", a.DeviceID, "task_id", task.ID, "generation", a.Generation, "failed_operations", failed)
 }
 func (r *Runtime) executeLocked(a *Association, task coapapi.TaskProjection) {
 	status, msg, failed := r.executeTask(a, task)
 	a.Dispatch.Unlock()
-	r.setTaskStatus(a.DeviceID, task.ID, status, msg)
+	r.setTaskStatus(a.ref(), task.ID, status, msg)
 	r.recordDispatchOutcome(failed)
 	r.logger.Info("CoAP reconciled task finished", "device_id", a.DeviceID, "task_id", task.ID, "generation", a.Generation, "failed_operations", failed)
 }
@@ -556,7 +595,7 @@ func (r *Runtime) readOperation(a *Association, taskID int64, path string) bool 
 		}
 		ok = isSuccess(res.Code()) && len(report.ResponsePayload) > 0 && report.ContentFormat == "application/cbor"
 	}
-	return ok && r.reportOperation(a.DeviceID, taskID, report)
+	return ok && r.reportOperation(a.ref(), taskID, report)
 }
 func (r *Runtime) writeOperation(a *Association, taskID int64, path string, value any) bool {
 	body, err := cbor.Marshal(value)
@@ -582,17 +621,19 @@ func (r *Runtime) putOperation(a *Association, taskID int64, path string, body [
 		}
 		ok = isSuccess(res.Code()) && (!allowResponse || len(report.ResponsePayload) == 0 || report.ContentFormat == "application/cbor")
 	}
-	return ok && r.reportOperation(a.DeviceID, taskID, report)
+	return ok && r.reportOperation(a.ref(), taskID, report)
 }
-func (r *Runtime) reportOperation(deviceID string, taskID int64, report coapapi.OperationResultRequest) bool {
+func (r *Runtime) reportOperation(device AuthenticatedDevice, taskID int64, report coapapi.OperationResultRequest) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), r.config.HTTPTimeout)
 	defer cancel()
-	return r.anchor.Operation(ctx, deviceID, taskID, report) == nil
+	err := r.anchor.Operation(ctx, device, taskID, report)
+	r.closeIfRevoked(device, err)
+	return err == nil
 }
-func (r *Runtime) setTaskStatus(deviceID string, taskID int64, status, msg string) {
+func (r *Runtime) setTaskStatus(device AuthenticatedDevice, taskID int64, status, msg string) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.config.HTTPTimeout)
 	defer cancel()
-	_ = r.anchor.TaskStatus(ctx, deviceID, taskID, coapapi.TaskStatusRequest{Status: status, Message: msg})
+	r.closeIfRevoked(device, r.anchor.TaskStatus(ctx, device, taskID, coapapi.TaskStatusRequest{Status: status, Message: msg}))
 }
 func isSuccess(code codes.Code) bool { return code >= 64 && code < 96 }
 func formatCode(code codes.Code) string {

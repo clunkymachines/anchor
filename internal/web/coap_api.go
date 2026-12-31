@@ -41,6 +41,34 @@ func (s *Server) requireCoAPInternalAuth(next http.Handler) http.Handler {
 	})
 }
 
+// requireCurrentCoAPCredential refuses requests made for a device that opened its
+// association with a credential that is now disabled, replaced or removed.
+// Frontends older than this check do not send the revision.
+func (s *Server) requireCurrentCoAPCredential(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value := r.Header.Get(coapapi.CredentialRevisionHeader)
+		if value == "" {
+			next(w, r)
+			return
+		}
+		revision, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_credential_revision", "Credential revision must be a number.")
+			return
+		}
+		current, enabled, err := s.store.CoAPCredentialRevision(r.Context(), r.PathValue("deviceID"))
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			writeAPIError(w, http.StatusInternalServerError, "credential_error", "Could not check the device credential.")
+			return
+		}
+		if err != nil || !enabled || revision != current {
+			writeAPIError(w, http.StatusForbidden, coapapi.CredentialRevokedCode, "Device credential is revoked.")
+			return
+		}
+		next(w, r)
+	})
+}
+
 func constantTimeTokenEqual(got, expected string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
 }

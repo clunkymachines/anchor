@@ -50,6 +50,14 @@ and no operation is already executing for it; otherwise Anchor keeps the task
 pending. On authentication, heartbeat, or telemetry, the frontend asks Anchor
 for the single current pending task instead of maintaining a local backlog.
 
+The frontend sends the credential revision each device authenticated with. When
+that credential has since been disabled, replaced or removed, Anchor refuses the
+request, and the frontend closes the association and answers `4.01
+Unauthorized`. A revoked device therefore loses its session at its next message
+or task, even if the frontend was unreachable when the credential changed. Both
+processes must be up to date for this check; until then they keep working
+together without it.
+
 The DTLS endpoint permits only `TLS_PSK_WITH_AES_128_CCM_8` and
 `TLS_PSK_WITH_AES_128_CCM`, requires the extended master secret, and enables
 Pion replay protection. CID is reported as negotiated only when the device also
