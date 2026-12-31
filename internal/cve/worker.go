@@ -22,6 +22,11 @@ const (
 	// DefaultScannerPath is the executable name used when no scanner path is configured.
 	DefaultScannerPath = "grype"
 	staleRunningError  = "scan interrupted by process restart"
+
+	defaultScanTimeout = 10 * time.Minute
+	// scannerWaitDelay bounds the wait for a killed scanner whose children still
+	// hold its output open.
+	scannerWaitDelay = 5 * time.Second
 )
 
 // Store contains the persistence operations required by Worker.
@@ -44,19 +49,22 @@ type Worker struct {
 	store             Store
 	scanner           Scanner
 	releaseStorageDir string
+	scanTimeout       time.Duration
 	now               func() time.Time
 	logger            *slog.Logger
 	notify            chan struct{}
 }
 
-// Config supplies Worker dependencies. Scanner, Logger, and Now receive
-// production defaults when omitted; Store is required. ReleaseStorageDir is the
+// Config supplies Worker dependencies. Scanner, ScanTimeout, Logger, and Now
+// receive production defaults when omitted; Store is required. ScanTimeout
+// limits the scan of one SBOM file, so a stuck scan cannot block the queue. ReleaseStorageDir is the
 // root used to resolve stored release and SBOM paths.
 type Config struct {
 	Store             Store
 	Scanner           Scanner
 	ScannerPath       string
 	ReleaseStorageDir string
+	ScanTimeout       time.Duration
 	Logger            *slog.Logger
 	Now               func() time.Time
 }
@@ -72,6 +80,10 @@ func NewWorker(config Config) *Worker {
 		}
 		scanner = ExternalScanner{Path: scannerPath}
 	}
+	scanTimeout := config.ScanTimeout
+	if scanTimeout <= 0 {
+		scanTimeout = defaultScanTimeout
+	}
 	now := config.Now
 	if now == nil {
 		now = time.Now
@@ -85,6 +97,7 @@ func NewWorker(config Config) *Worker {
 		store:             config.Store,
 		scanner:           scanner,
 		releaseStorageDir: config.ReleaseStorageDir,
+		scanTimeout:       scanTimeout,
 		now:               now,
 		logger:            logger,
 		notify:            make(chan struct{}, 1),
@@ -189,7 +202,7 @@ func (w *Worker) scanRelease(ctx context.Context, run domain.CVEScanRun) ([]doma
 	}
 	var findings []domain.CVEScanFinding
 	for _, path := range sbomFiles {
-		output, err := w.scanner.ScanSPDX(ctx, path)
+		output, err := w.scanFile(ctx, path)
 		if err != nil {
 			return nil, err
 		}
@@ -200,6 +213,16 @@ func (w *Worker) scanRelease(ctx context.Context, run domain.CVEScanRun) ([]doma
 		findings = append(findings, fileFindings...)
 	}
 	return findings, nil
+}
+
+func (w *Worker) scanFile(ctx context.Context, path string) ([]byte, error) {
+	scanCtx, cancel := context.WithTimeout(ctx, w.scanTimeout)
+	defer cancel()
+	output, err := w.scanner.ScanSPDX(scanCtx, path)
+	if err != nil && ctx.Err() == nil && errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("scan of %s timed out after %s", filepath.Base(path), w.scanTimeout)
+	}
+	return output, err
 }
 
 func (w *Worker) releaseSBOMFiles(artifactPath string) ([]string, error) {
@@ -224,6 +247,8 @@ func (w *Worker) releaseSBOMFiles(artifactPath string) ([]string, error) {
 // ExternalScanner invokes a Grype executable to scan SPDX files.
 type ExternalScanner struct {
 	Path string
+
+	waitDelay time.Duration
 }
 
 // ScanSPDX scans path with Grype and returns its JSON output. If Grype rejects
@@ -250,6 +275,10 @@ func (s ExternalScanner) runGrype(ctx context.Context, path string) ([]byte, str
 		scannerPath = DefaultScannerPath
 	}
 	cmd := exec.CommandContext(ctx, scannerPath, "sbom:"+path, "-o", "json")
+	cmd.WaitDelay = s.waitDelay
+	if cmd.WaitDelay <= 0 {
+		cmd.WaitDelay = scannerWaitDelay
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()

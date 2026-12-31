@@ -127,16 +127,15 @@ func TestReservedMQTTUsernameWarningNamesTheDevice(t *testing.T) {
 	ctx := context.Background()
 	store, organisationID, _ := testAPIStore(t, ctx)
 	defer store.Close()
-	server := &Server{store: store}
 	var output bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&output, nil))
+	server := &Server{store: store, logger: slog.New(slog.NewTextHandler(&output, nil))}
 
-	server.warnReservedMQTTUsername(ctx, logger)
+	server.warnReservedMQTTUsername(ctx)
 	if output.Len() != 0 {
 		t.Fatalf("unexpected warning without a conflicting device: %s", output.String())
 	}
 	saveTestMQTTDevice(t, store, organisationID, "device-1", "anchor-ingest", "hash", false)
-	server.warnReservedMQTTUsername(ctx, logger)
+	server.warnReservedMQTTUsername(ctx)
 	if !strings.Contains(output.String(), "level=WARN") || !strings.Contains(output.String(), "device_id=device-1") {
 		t.Fatalf("expected a warning naming the device, got %q", output.String())
 	}

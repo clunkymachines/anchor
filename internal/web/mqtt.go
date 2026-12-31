@@ -154,7 +154,8 @@ func (s *Server) reservedMQTTUsername() string {
 
 // warnReservedMQTTUsername reports a device that holds the reserved name. The
 // broker refuses it until its username is changed.
-func (s *Server) warnReservedMQTTUsername(ctx context.Context, logger *slog.Logger) {
+func (s *Server) warnReservedMQTTUsername(ctx context.Context) {
+	logger := s.log()
 	username := s.reservedMQTTUsername()
 	credential, err := s.store.FindMQTTCredentialByUsername(ctx, username)
 	if errors.Is(err, db.ErrNotFound) {
@@ -212,19 +213,33 @@ func (s *Server) publishDeviceTask(ctx context.Context, task domain.DeviceTask, 
 	if s.taskPublisher == nil {
 		return
 	}
-	_ = s.taskPublisher.PublishDeviceTask(ctx, task, organisationID)
+	if err := s.taskPublisher.PublishDeviceTask(ctx, task, organisationID); err != nil {
+		s.log().Warn("publish device task", "task_id", task.ID, "device_id", task.DeviceID, "organisation_id", organisationID, "err", err)
+	}
+}
+
+func (s *Server) log() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }
 
 func (s *Server) processTaskQueue(ctx context.Context) {
 	now := time.Now().UTC()
-	_, _ = s.store.ExpireOverdueDeviceTasks(ctx, now)
-	promoted, err := s.store.PromoteQueuedDeviceTasks(ctx, now)
-	if err == nil {
-		for _, task := range promoted {
-			s.publishDeviceTask(ctx, task.Task, task.OrganisationID)
-		}
+	if _, err := s.store.ExpireOverdueDeviceTasks(ctx, now); err != nil {
+		s.log().Error("expire overdue device tasks", "err", err)
 	}
-	_, _ = s.store.FinalizeFinishedCampaigns(ctx, now)
+	promoted, err := s.store.PromoteQueuedDeviceTasks(ctx, now)
+	if err != nil {
+		s.log().Error("promote queued device tasks", "err", err)
+	}
+	for _, task := range promoted {
+		s.publishDeviceTask(ctx, task.Task, task.OrganisationID)
+	}
+	if _, err := s.store.FinalizeFinishedCampaigns(ctx, now); err != nil {
+		s.log().Error("finalize finished campaigns", "err", err)
+	}
 }
 
 func (s *Server) runTaskScheduler(ctx context.Context, interval time.Duration) {
@@ -257,7 +272,9 @@ func (s *Server) publishPendingTasksAfterSubscribe(topic string, actions []strin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.taskPublisher.PublishPendingDeviceTasks(ctx, deviceID, organisationID)
+		if err := s.taskPublisher.PublishPendingDeviceTasks(ctx, deviceID, organisationID); err != nil {
+			s.log().Warn("publish pending device tasks", "device_id", deviceID, "organisation_id", organisationID, "err", err)
+		}
 	}()
 }
 

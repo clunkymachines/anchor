@@ -673,13 +673,3 @@ func invitationTokenHash(token string) string {
 func normalizeEmail(email string) string {
 	return strings.TrimSpace(strings.ToLower(email))
 }
-
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "unique constraint") ||
-		strings.Contains(message, "duplicate key") ||
-		strings.Contains(message, "constraint failed")
-}

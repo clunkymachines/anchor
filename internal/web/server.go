@@ -64,6 +64,7 @@ type Server struct {
 	fotaDownloadBaseURL    string
 	coAP                   atomic.Pointer[coAPSettings]
 	coAPInvalidator        CoAPCredentialInvalidator
+	logger                 *slog.Logger // Defaults to slog.Default.
 }
 
 // coAPSettings is replaced as a whole when an administrator saves the
@@ -682,7 +683,7 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 		go server.runTaskScheduler(context.Background(), time.Minute)
 	}
 
-	server.warnReservedMQTTUsername(context.Background(), slog.Default())
+	server.warnReservedMQTTUsername(context.Background())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /logo.png", server.logo)
