@@ -26,7 +26,7 @@ Anchor is in technical preview. Database changes are applied automatically by st
 
 ### Requirements
 
-- Go 1.24 or newer
+- Go 1.25 or newer
 - SQLite, included and used by default
 
 Mosquitto is only required when connecting MQTT devices. Grype is only required when scanning release SBOMs for CVEs.
