@@ -182,7 +182,7 @@ Anchor reads application and bootstrap settings from environment variables:
 
 MQTT connection settings are stored in Anchor and managed from **Integrations**, not through environment variables.
 
-SQLite is the tested database path. A PostgreSQL schema and PostgreSQL-specific queries are implemented, but there is currently no automated PostgreSQL integration suite. Treat PostgreSQL support as experimental.
+SQLite is the tested database path. A PostgreSQL schema and PostgreSQL-specific queries are implemented, but there is currently no automated PostgreSQL integration suite. PostgreSQL is a long-term plan: the code stays portable, but use SQLite for real deployments for now.
 
 ### Upgrading
 
