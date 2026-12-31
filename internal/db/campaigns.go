@@ -568,6 +568,23 @@ func (s *Store) Campaign(ctx context.Context, organisationID int64, campaignID i
 	return campaign, err
 }
 
+// CampaignTask returns one task scoped to its campaign and organisation.
+func (s *Store) CampaignTask(ctx context.Context, organisationID int64, campaignID int64, taskID int64) (domain.DeviceTask, error) {
+	query := `
+		SELECT t.id, t.device_id, t.campaign_id, t.task_type, t.parameters_json, t.status, t.status_message, t.created_at, t.expires_at, t.completed_at
+		FROM device_tasks t JOIN devices d ON d.id = t.device_id
+		WHERE t.id = ? AND t.campaign_id = ? AND d.organisation_id = ?
+	`
+	if s.isPostgres() {
+		query = numberedPlaceholders(query)
+	}
+	task, err := scanDeviceTask(s.readDB.QueryRowContext(ctx, query, taskID, campaignID, organisationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.DeviceTask{}, ErrNotFound
+	}
+	return task, err
+}
+
 // ListCampaignTasks returns a filtered page of tasks for one organisation-scoped campaign.
 func (s *Store) ListCampaignTasks(ctx context.Context, query CampaignTaskQuery) (CampaignTaskPage, error) {
 	countQuery := `SELECT COUNT(*) FROM device_tasks t JOIN devices d ON d.id = t.device_id WHERE t.campaign_id = ? AND d.organisation_id = ?`

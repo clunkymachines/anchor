@@ -3021,23 +3021,16 @@ func (s *Server) campaignTaskCancelPost(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	taskPage, err := s.store.ListCampaignTasks(r.Context(), db.CampaignTaskQuery{OrganisationID: organisationID, CampaignID: campaignID, Page: 1, PageSize: 100})
+	task, err := s.store.CampaignTask(r.Context(), organisationID, campaignID, taskID)
+	if errors.Is(err, db.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		http.Error(w, "campaign task query error", http.StatusInternalServerError)
 		return
 	}
-	var deviceID string
-	for _, row := range taskPage.Rows {
-		if row.Task.ID == taskID {
-			deviceID = row.Task.DeviceID
-			break
-		}
-	}
-	if deviceID == "" {
-		http.NotFound(w, r)
-		return
-	}
-	outcome, err := s.store.CancelDeviceTask(r.Context(), taskID, deviceID, organisationID, time.Now().UTC(), "")
+	outcome, err := s.store.CancelDeviceTask(r.Context(), taskID, task.DeviceID, organisationID, time.Now().UTC(), "")
 	if err != nil {
 		http.Error(w, "campaign task cancel error", http.StatusInternalServerError)
 		return
