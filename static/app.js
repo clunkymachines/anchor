@@ -149,6 +149,11 @@ function dispatchBodyEvent(name) {
 
 function startDeviceEventStream(deviceEvents) {
   const stream = new EventSource(deviceEvents.dataset.deviceEventsUrl);
+  // Catch up with what changed before the stream was open or while it was lost.
+  stream.addEventListener("open", () => {
+    dispatchBodyEvent("device-telemetry-refresh");
+    dispatchBodyEvent("device-tasks-refresh");
+  });
   stream.addEventListener("device-telemetry", () => {
     dispatchBodyEvent("device-telemetry-refresh");
   });
