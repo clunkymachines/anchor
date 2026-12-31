@@ -1206,6 +1206,10 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 		s.renderDeviceNewWithError(w, r, "Device ID and model are required.")
 		return
 	}
+	if err := domain.ValidateDeviceID(deviceID); err != nil {
+		s.renderDeviceNewWithError(w, r, err.Error())
+		return
+	}
 
 	shell, ok := s.shellData(w, r)
 	if !ok {
@@ -1358,7 +1362,7 @@ func (s *Server) deviceSupportNotePost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "support note update error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/devices/"+url.PathEscape(deviceID)+"?organisation_id="+strconv.FormatInt(organisationID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, deviceDetailURL(deviceID, organisationID), http.StatusSeeOther)
 }
 
 func (s *Server) deviceTagsPost(w http.ResponseWriter, r *http.Request) {
@@ -1385,7 +1389,7 @@ func (s *Server) deviceTagsPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/devices/"+url.PathEscape(deviceID)+"?organisation_id="+strconv.FormatInt(organisationID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, deviceDetailURL(deviceID, organisationID), http.StatusSeeOther)
 }
 
 func (s *Server) deviceTagsBulkPost(w http.ResponseWriter, r *http.Request) {
@@ -1497,7 +1501,7 @@ func (s *Server) deviceCoAPTogglePost(w http.ResponseWriter, r *http.Request) {
 	if err == nil && s.coAPInvalidator != nil {
 		_ = s.coAPInvalidator.Invalidate(r.Context(), deviceID, updated.Revision, !updated.Enabled)
 	}
-	http.Redirect(w, r, "/devices/"+url.PathEscape(deviceID)+"?organisation_id="+strconv.FormatInt(organisationID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, deviceDetailURL(deviceID, organisationID), http.StatusSeeOther)
 }
 
 func (s *Server) deviceTaskPost(w http.ResponseWriter, r *http.Request) {
@@ -1572,7 +1576,7 @@ func (s *Server) deviceTaskPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.processTaskQueue(r.Context())
 
-	http.Redirect(w, r, "/devices/"+deviceID+"?organisation_id="+strconv.FormatInt(organisationID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, deviceDetailURL(deviceID, organisationID), http.StatusSeeOther)
 }
 
 func (s *Server) taskParametersFromForm(r *http.Request, taskType string, organisationID int64) (string, error) {
@@ -1688,7 +1692,7 @@ func (s *Server) deviceTaskCancelPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirect(w, r, "/devices/"+deviceID+"?organisation_id="+strconv.FormatInt(organisationID, 10), http.StatusSeeOther)
+	redirect(w, r, deviceDetailURL(deviceID, organisationID), http.StatusSeeOther)
 }
 
 func (s *Server) renderDeviceTaskNewWithError(w http.ResponseWriter, r *http.Request, shell shellPageData, deviceID string, organisationID int64, taskType string, message string) {
@@ -4773,6 +4777,10 @@ func campaignDetailURL(campaignID int64, organisationID int64) string {
 	return "/campaigns/" + strconv.FormatInt(campaignID, 10) + "?organisation_id=" + strconv.FormatInt(organisationID, 10)
 }
 
+func deviceDetailURL(deviceID string, organisationID int64) string {
+	return "/devices/" + url.PathEscape(deviceID) + "?organisation_id=" + strconv.FormatInt(organisationID, 10)
+}
+
 func deviceModelDetailURL(modelID int64, organisationID int64) string {
 	return "/device-models/" + strconv.FormatInt(modelID, 10) + "?organisation_id=" + strconv.FormatInt(organisationID, 10)
 }
@@ -4868,7 +4876,7 @@ func (s *Server) campaignTaskView(row domain.CampaignTaskRow, organisationID int
 	return campaignTaskView{
 		ID:            row.Task.ID,
 		DeviceID:      row.Task.DeviceID,
-		DeviceURL:     "/devices/" + row.Task.DeviceID + "?organisation_id=" + strconv.FormatInt(organisationID, 10),
+		DeviceURL:     deviceDetailURL(row.Task.DeviceID, organisationID),
 		ModelName:     row.DeviceModelName,
 		Type:          row.Task.Type,
 		Summary:       deviceTaskSummary(row.Task),

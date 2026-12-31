@@ -45,6 +45,11 @@ has a separate wire contract documented in [DEVICE-API.md](DEVICE-API.md).
 The device ID in the URL is authoritative. The optional body `id`, when
 present, must match it. Unknown JSON fields are rejected.
 
+The ID of a new device must be 1 to 128 bytes of valid UTF-8, without `/`, `+`,
+`#`, whitespace, or control characters, and cannot be `.` or `..`. Anything else
+is refused with `invalid_device_id`. Existing devices keep their ID and can
+still be updated.
+
 ```http
 PUT /api/v1/devices/relay-1
 Authorization: Bearer anc_org_...

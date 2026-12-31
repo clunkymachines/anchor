@@ -97,7 +97,12 @@ func mqttActionsForAccess(access any) []string {
 	}
 }
 
+// mqttTopicAllowed decides for device principals only. Devices never need a
+// wildcard, and a device whose ID is a wildcard must not reach other topics.
 func (s *Server) mqttTopicAllowed(ctx context.Context, username string, action string, topic string) (bool, error) {
+	if strings.ContainsAny(topic, "+#") {
+		return false, nil
+	}
 	principal, err := s.store.FindMQTTPrincipalByUsername(ctx, username)
 	if err != nil {
 		return false, err

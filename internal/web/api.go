@@ -202,6 +202,12 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 		result.Error = deviceIDConflictError()
 		return result
 	}
+	if created {
+		if err := domain.ValidateDeviceID(req.ID); err != nil {
+			result.Error = &apiErrorBody{Code: "invalid_device_id", Message: err.Error()}
+			return result
+		}
+	}
 
 	if req.SoftwareVersions == nil {
 		req.SoftwareVersions = domain.SoftwareVersions{}
