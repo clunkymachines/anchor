@@ -144,7 +144,7 @@ Select devices from the inventory and choose **Create campaign** to launch the s
 Create a release for a device model by uploading its firmware binary and, optionally, SPDX SBOM files. Anchor can:
 
 - deliver the release through FOTA tasks;
-- compare a device's reported firmware version with the model's expected release;
+- compare a device's reported firmware version with the model's expected release: **Updates**, on the **Devices** page, counts the devices that report another version;
 - scan the SBOM with Grype;
 - group active CVEs by severity;
 - record CVEs marked as not relevant.

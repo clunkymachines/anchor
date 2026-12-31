@@ -106,7 +106,14 @@ func (s *Store) ListDevicePage(ctx context.Context, query DeviceListQuery) (Devi
 	}, nil
 }
 
+// DeviceFleetMetrics summarises the devices of an organisation. A device has an
+// update available when it reports another firmware version than the expected
+// release of its model. A device that has not reported a version is not counted.
 func (s *Store) DeviceFleetMetrics(ctx context.Context, organisationID int64, nowMS int64) (DeviceFleetMetrics, error) {
+	firmware := `json_extract(d.software_versions, '$.firmware')`
+	if s.isPostgres() {
+		firmware = `d.software_versions ->> 'firmware'`
+	}
 	query := `
 		SELECT
 			COUNT(d.id),
@@ -115,33 +122,28 @@ func (s *Store) DeviceFleetMetrics(ctx context.Context, organisationID int64, no
 					AND ? - d.last_seen_ms <= m.expected_heartbeat_seconds * 1000
 				THEN 1 ELSE 0
 			END), 0),
-			(SELECT COUNT(*) FROM device_models WHERE organisation_id = ?)
+			(SELECT COUNT(*) FROM device_models WHERE organisation_id = ?),
+			COALESCE(SUM(CASE
+				WHEN r.version <> NULLIF(` + firmware + `, '')
+				THEN 1 ELSE 0
+			END), 0)
 		FROM devices d
 		JOIN device_models m ON m.id = d.device_model_id AND m.organisation_id = d.organisation_id
+		LEFT JOIN software_releases r ON r.id = m.expected_release_id
+			AND r.organisation_id = m.organisation_id
+			AND r.device_model_id = m.id
 		WHERE d.organisation_id = ?
 	`
-	args := []any{nowMS, organisationID, organisationID}
 	if s.isPostgres() {
-		query = `
-			SELECT
-				COUNT(d.id),
-				COALESCE(SUM(CASE
-					WHEN d.last_seen_ms > 0
-						AND $1 - d.last_seen_ms <= m.expected_heartbeat_seconds * 1000
-					THEN 1 ELSE 0
-				END), 0),
-				(SELECT COUNT(*) FROM device_models WHERE organisation_id = $2)
-			FROM devices d
-			JOIN device_models m ON m.id = d.device_model_id AND m.organisation_id = d.organisation_id
-			WHERE d.organisation_id = $3
-		`
+		query = numberedPlaceholders(query)
 	}
 
 	var metrics DeviceFleetMetrics
-	if err := s.readDB.QueryRowContext(ctx, query, args...).Scan(
+	if err := s.readDB.QueryRowContext(ctx, query, nowMS, organisationID, organisationID).Scan(
 		&metrics.TotalDevices,
 		&metrics.OnlineDevices,
 		&metrics.DeviceModelCount,
+		&metrics.UpdatesAvailable,
 	); err != nil {
 		return DeviceFleetMetrics{}, err
 	}

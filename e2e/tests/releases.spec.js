@@ -1,6 +1,6 @@
 const path = require("path");
 const { test, expect } = require("../support/test");
-const { unique, createModel, createRelease, createAPIToken, openDevice, detail } = require("../support/anchor");
+const { unique, createModel, createRelease, createAPIToken, openDevice, detail, invite } = require("../support/anchor");
 
 const sbom = path.join(__dirname, "../fixtures/mbedtls-vulnerable.spdx");
 
@@ -73,5 +73,37 @@ test.describe("Releases and vulnerabilities", () => {
     const options = page.locator("[name=expected_release_id] option");
     await expect(options.filter({ hasText: first })).toHaveCount(1);
     await expect(options.filter({ hasText: second }), "releases of another model").toHaveCount(0, { timeout: 1_000 });
+  });
+
+  test("REL-3 the Updates counter follows the versions that devices report", async ({ page, request, newVisitor }) => {
+    // A personal organisation, because the counter covers a whole organisation.
+    const operator = await newVisitor();
+    const { personal: organisationID } = await invite(page, operator, unique("operator"));
+    const modelName = unique("counter-model");
+    const modelID = await createModel(operator, { name: modelName, protocol: "api", organisationID });
+    const releaseID = await createRelease(operator, { modelID, modelName, version: "2.0.0", organisationID });
+    const headers = { Authorization: `Bearer ${await createAPIToken(operator, unique("counter-token"), organisationID)}` };
+    const ids = ["1.0.0", "1.0.0", "2.0.0", ""].map((firmware) => ({ id: unique("counter"), firmware }));
+    for (const { id, firmware } of ids) {
+      const response = await request.put(`/api/v1/devices/${id}`, { headers, data: { device_model_id: modelID, software_versions: firmware ? { firmware } : {} } });
+      expect(response.status()).toBe(200);
+    }
+    const card = (label) => operator.locator(".kpi-card", { has: operator.locator(`.kpi-label:text-is("${label}")`) }).locator(".kpi-value");
+    const openDevices = () => operator.goto(`/devices?organisation_id=${organisationID}`);
+
+    await openDevices();
+    await expect(card("Total devices")).toHaveText("4");
+    await expect(card("Updates"), "nothing is expected yet").toHaveText("0");
+
+    await operator.goto(`/device-models/${modelID}?organisation_id=${organisationID}`);
+    await operator.locator("[name=expected_release_id]").selectOption(String(releaseID));
+    await operator.getByRole("button", { name: "Update expected release" }).click();
+    await expect(detail(operator, "Model", "Expected release")).toContainText("2.0.0");
+    await openDevices();
+    await expect(card("Updates"), "two devices report an older version").toHaveText("2");
+
+    await request.post(`/api/v1/devices/${ids[0].id}/check-in`, { headers, data: { data: { firmware: "2.0.0" } } });
+    await openDevices();
+    await expect(card("Updates"), "one device is now up to date").toHaveText("1");
   });
 });

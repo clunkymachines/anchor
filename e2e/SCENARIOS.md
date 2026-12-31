@@ -68,6 +68,7 @@ Each worker starts its own Anchor on free ports with a new database, so a run ne
 | INV-2 | A device ID already in use is refused |
 | REL-1 | A device is only offered the firmware of its model |
 | REL-2 | A device model is only offered its own releases as expected release |
+| REL-3 | The Updates counter follows the versions that devices report |
 | CVE-1 | Anchor finds the CVEs of a release and of its devices, and one can be waived |
 | ORG-1 | An invited member works in the organisation without administrator rights, until removed |
 | ORG-2 | An organisation cannot see or change another one |
