@@ -9,15 +9,16 @@ import (
 
 	"anchor/internal/db"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 
 	"github.com/eclipse/paho.golang/autopaho"
 )
 
 // Manager owns the currently configured MQTT client and applies configuration changes at runtime.
 type Manager struct {
-	store               *db.Store
-	logger              *slog.Logger
-	fotaDownloadBaseURL string
+	store    *db.Store
+	logger   *slog.Logger
+	fotaURLs *fota.URLs
 
 	applyMu    sync.Mutex
 	mu         sync.RWMutex
@@ -31,14 +32,14 @@ type Manager struct {
 
 // NewManager constructs a runtime MQTT integration manager. A nil logger uses
 // slog.Default.
-func NewManager(store *db.Store, fotaDownloadBaseURL string, logger *slog.Logger) *Manager {
+func NewManager(store *db.Store, fotaURLs *fota.URLs, logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Manager{
-		store:               store,
-		fotaDownloadBaseURL: fotaDownloadBaseURL,
-		logger:              logger,
+		store:    store,
+		fotaURLs: fotaURLs,
+		logger:   logger,
 		status: domain.MQTTIntegrationStatus{
 			State:     domain.MQTTConnectionDisabled,
 			Reason:    "The integration is inactive.",
@@ -83,12 +84,12 @@ func (m *Manager) ApplyMQTTIntegration(ctx context.Context, config domain.MQTTIn
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	client := NewClient(m.store, Config{
-		BrokerURL:           config.BrokerURL,
-		ClientID:            config.ClientID,
-		Username:            config.Username,
-		Password:            config.Password,
-		QoS:                 config.QoS,
-		FOTADownloadBaseURL: m.fotaDownloadBaseURL,
+		BrokerURL: config.BrokerURL,
+		ClientID:  config.ClientID,
+		Username:  config.Username,
+		Password:  config.Password,
+		QoS:       config.QoS,
+		FOTAURLs:  m.fotaURLs,
 		OnConnected: func() {
 			m.setStatus(generation, domain.MQTTConnectionConnected, "Broker connection established.")
 		},

@@ -189,7 +189,7 @@ func TestDeviceTaskPostCreatesFOTATaskWithReleaseID(t *testing.T) {
 	}
 
 	publisher := newRecordingTaskPublisher()
-	server := &Server{store: store, taskPublisher: publisher, fotaDownloadBaseURL: "https://firmware.example.com/downloads/"}
+	server := &Server{store: store, taskPublisher: publisher}
 	form := url.Values{
 		"organisation_id": {strconv.FormatInt(organisationID, 10)},
 		"task_type":       {"fota"},
@@ -1049,15 +1049,6 @@ func TestDevicesPagePaginationSearchAndMetrics(t *testing.T) {
 	}
 }
 
-func TestFOTADownloadURLDefaultsToReleaseBinaryPath(t *testing.T) {
-	t.Parallel()
-
-	server := &Server{}
-	if got, want := server.fotaDownloadURL(7, 42), "/org/42/releases/7/binary"; got != want {
-		t.Fatalf("unexpected default FOTA download URL: got %q want %q", got, want)
-	}
-}
-
 func TestDeviceConnectivityUsesModelHeartbeatAndLatestEvent(t *testing.T) {
 	t.Parallel()
 
@@ -1496,6 +1487,7 @@ func TestReleaseUploadStoresArtifactAndServesBinary(t *testing.T) {
 	}
 
 	downloadReq := httptest.NewRequest(http.MethodGet, "/org/"+strconv.FormatInt(organisationID, 10)+"/releases/"+strconv.FormatInt(release.ID, 10)+"/binary", nil)
+	downloadReq = downloadReq.WithContext(context.WithValue(downloadReq.Context(), userContextKey, user))
 	downloadReq.SetPathValue("organisationID", strconv.FormatInt(organisationID, 10))
 	downloadReq.SetPathValue("releaseID", strconv.FormatInt(release.ID, 10))
 	downloadRes := httptest.NewRecorder()

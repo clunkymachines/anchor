@@ -173,6 +173,7 @@ Anchor reads application and bootstrap settings from environment variables:
 | `ANCHOR_ADMIN_NAME` | `Anchor Admin` | Bootstrap administrator display name |
 | `ANCHOR_ADMIN_PASSWORD` | random | Bootstrap administrator password; when unset, a random one is printed once in the log |
 | `ANCHOR_FOTA_DOWNLOAD_BASE_URL` | none | Absolute public HTTP(S) URL used in relayed API and CoAP FOTA tasks |
+| `ANCHOR_FOTA_ALLOW_UNSIGNED` | `false` | Keep serving firmware to anyone from the unsigned URLs sent by older versions; see [Upgrading](#upgrading) |
 | `ANCHOR_GRYPE_PATH` | `grype` from `PATH` | Grype executable used for CVE scans |
 | `ANCHOR_COAP_ENABLED` | unset/disabled | Enable the CoAP frontend integration |
 | `ANCHOR_COAP_FRONTEND_URL` | unset | Private HTTP base URL of `coap-frontend` |
@@ -181,6 +182,14 @@ Anchor reads application and bootstrap settings from environment variables:
 MQTT connection settings are stored in Anchor and managed from **Integrations**, not through environment variables.
 
 SQLite is the tested database path. A PostgreSQL schema and PostgreSQL-specific queries are implemented, but there is currently no automated PostgreSQL integration suite. Treat PostgreSQL support as experimental.
+
+### Upgrading
+
+Database migrations run at startup and keep existing data. Some upgrades need attention:
+
+- **Sessions**: session tokens are now stored as hashes. Everyone signs in again once.
+- **Firmware URLs**: downloads now need a signed URL or a signed-in user. Signed URLs are about 45 characters longer: check the URL buffer of your device firmware first. A device that received a FOTA task before the upgrade and has not downloaded it yet holds an unsigned URL. Set `ANCHOR_FOTA_ALLOW_UNSIGNED=true` until those tasks are finished, then remove it: while it is set, firmware stays public. Anchor logs each unsigned download.
+- **MQTT username**: devices that use the username of Anchor's own MQTT client are refused. Anchor logs a warning at startup when there is one.
 
 ### Behind a reverse proxy
 

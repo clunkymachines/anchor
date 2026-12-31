@@ -283,13 +283,12 @@ func (s *Server) coAPPendingTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	artifactURL := ""
-	if task.Type == domain.TaskTypeFOTA && s.fotaDownloadBaseURL != "" {
-		params, parseErr := domain.ParseFOTATaskParameters(task.ParametersJSON)
-		if parseErr != nil {
+	if task.Type == domain.TaskTypeFOTA {
+		artifactURL, err = s.fotaURLs.ForTask(org, task)
+		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, "task_projection_error", "Could not project pending task.")
 			return
 		}
-		artifactURL = s.fotaDownloadBaseURL + "/org/" + strconv.FormatInt(org, 10) + "/releases/" + strconv.FormatInt(params.ReleaseID, 10) + "/binary"
 	}
 	projection, err := coapcontrol.ProjectTask(task, artifactURL)
 	if err != nil {

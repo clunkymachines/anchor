@@ -14,6 +14,7 @@ import (
 	"anchor/internal/coapcontrol"
 	"anchor/internal/db"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 	"anchor/internal/mqtt"
 	"anchor/internal/web"
 )
@@ -38,7 +39,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	mqttManager := mqtt.NewManager(store, os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"), slog.Default())
+	fotaKey, err := store.FOTASigningKey(ctx)
+	if err != nil {
+		slog.Error("load firmware signing key", "err", err)
+		os.Exit(1)
+	}
+	fotaURLs := fota.New(os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"), fotaKey)
+	allowUnsignedFirmware, err := boolFromEnv("ANCHOR_FOTA_ALLOW_UNSIGNED")
+	if err != nil {
+		slog.Error("configure firmware downloads", "err", err)
+		os.Exit(1)
+	}
+	if allowUnsignedFirmware {
+		slog.Warn("anyone can download firmware while ANCHOR_FOTA_ALLOW_UNSIGNED is set; unset it once the tasks sent before the upgrade are finished")
+	}
+
+	mqttManager := mqtt.NewManager(store, fotaURLs, slog.Default())
 	if err := mqttManager.Start(ctx); err != nil {
 		slog.Error("start mqtt integration", "err", err)
 	}
@@ -48,7 +64,7 @@ func main() {
 		slog.Error("configure CoAP integration", "err", err)
 		os.Exit(1)
 	}
-	coapManager := coapcontrol.NewSwitcher(os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"))
+	coapManager := coapcontrol.NewSwitcher(fotaURLs)
 	if coapConfig, err := store.CoAPIntegration(ctx); err == nil {
 		if err = coapManager.ApplyCoAPIntegration(ctx, coapConfig); err != nil {
 			slog.Error("start CoAP integration", "err", err)
@@ -57,7 +73,8 @@ func main() {
 	}
 
 	server := newHTTPServer(envOrDefault("ANCHOR_HTTP_ADDR", defaultHTTPAddr), web.NewServer(store, web.ServerConfig{
-		FOTADownloadBaseURL:    os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"),
+		FOTAURLs:               fotaURLs,
+		AllowUnsignedFirmware:  allowUnsignedFirmware,
 		CVEScanWorkerEnabled:   true,
 		CVEScannerPath:         os.Getenv("ANCHOR_GRYPE_PATH"),
 		MQTTIntegrationRuntime: mqttManager,
@@ -112,6 +129,18 @@ func configureCoAPIntegration(ctx context.Context, store *db.Store) error {
 		config.BearerToken = token
 	}
 	return store.SaveCoAPIntegration(ctx, config)
+}
+
+func boolFromEnv(key string) (bool, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return false, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false: %w", key, err)
+	}
+	return parsed, nil
 }
 
 func dbConfigFromEnv() db.Config {

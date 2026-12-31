@@ -70,6 +70,10 @@ func (s *Store) migrationsForDialect() ([]migration, error) {
 			`CREATE INDEX IF NOT EXISTS idx_tags_organisation_name ON tags(organisation_id, name);`,
 		}
 	}
+	migration5 := `CREATE TABLE fota_signing_key (id INTEGER PRIMARY KEY CHECK (id = 1), signing_key BLOB NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`
+	if s.isPostgres() {
+		migration5 = `CREATE TABLE fota_signing_key (id INTEGER PRIMARY KEY CHECK (id = 1), signing_key BYTEA NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());`
+	}
 	return []migration{
 		{
 			id:         1,
@@ -79,6 +83,8 @@ func (s *Store) migrationsForDialect() ([]migration, error) {
 		{id: 3, statements: migration3},
 		// Sessions used to hold their token in clear; only hashes are stored now.
 		{id: 4, statements: []string{`DELETE FROM sessions;`}},
+		// Store.FOTASigningKey fills this one-row table at the first start.
+		{id: 5, statements: []string{migration5}},
 	}, nil
 }
 

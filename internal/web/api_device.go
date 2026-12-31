@@ -8,7 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -303,15 +302,14 @@ func (s *Server) projectAPITask(task domain.DeviceTask, organisationID int64) (a
 		}
 		out.Parameters = params
 	case domain.TaskTypeFOTA:
-		params, err := domain.ParseFOTATaskParameters(task.ParametersJSON)
-		if err != nil {
-			return out, err
-		}
-		base, err := url.Parse(s.fotaDownloadBaseURL)
+		base, err := url.Parse(s.fotaURLs.BaseURL())
 		if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 			return out, errors.New("absolute FOTA base URL is required")
 		}
-		artifact := strings.TrimRight(s.fotaDownloadBaseURL, "/") + "/org/" + strconv.FormatInt(organisationID, 10) + "/releases/" + strconv.FormatInt(params.ReleaseID, 10) + "/binary"
+		artifact, err := s.fotaURLs.ForTask(organisationID, task)
+		if err != nil {
+			return out, err
+		}
 		out.Parameters = apiFOTAParameters{URL: artifact}
 	default:
 		return out, errors.New("unsupported task type")
@@ -320,12 +318,11 @@ func (s *Server) projectAPITask(task domain.DeviceTask, organisationID int64) (a
 }
 
 func normalizeAPITaskTime(value string) (string, error) {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05Z07:00"} {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed.UTC().Format(time.RFC3339Nano), nil
-		}
+	parsed, err := domain.ParseTaskTime(value)
+	if err != nil {
+		return "", err
 	}
-	return "", errors.New("invalid task timestamp")
+	return parsed.Format(time.RFC3339Nano), nil
 }
 
 func decodeStoredTaskParameters(input string, output any) error {

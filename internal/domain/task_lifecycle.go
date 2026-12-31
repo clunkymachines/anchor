@@ -100,6 +100,16 @@ func TaskExpiresAt(createdAt time.Time, ttlSeconds int64) (time.Time, error) {
 	return createdAt.Add(duration), nil
 }
 
+// ParseTaskTime parses a stored task timestamp, as written by either database.
+func ParseTaskTime(value string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05Z07:00"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, errors.New("invalid task timestamp")
+}
+
 // TaskExpiryMessage returns a human-readable explanation for an expired task.
 func TaskExpiryMessage(ttlSeconds int64) string {
 	if ttlSeconds%SecondsPerDay == 0 {

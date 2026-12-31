@@ -18,6 +18,7 @@ import (
 
 	"anchor/internal/coapapi"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 )
 
 type Config struct {
@@ -27,7 +28,7 @@ type Config struct {
 	ResponseHeaderTimeout time.Duration
 	RequestTimeout        time.Duration
 	OverallTimeout        time.Duration
-	FOTADownloadBaseURL   string
+	FOTAURLs              *fota.URLs
 }
 
 type Manager struct {
@@ -153,10 +154,10 @@ func (m *Manager) ResolveCredentials(ctx context.Context, identity string) (coap
 
 func (m *Manager) PublishDeviceTask(ctx context.Context, task domain.DeviceTask, organisationID int64) error {
 	artifactURL := ""
-	if m.config.FOTADownloadBaseURL != "" {
-		artifactURL = strings.TrimRight(m.config.FOTADownloadBaseURL, "/") + "/org/" + strconv.FormatInt(organisationID, 10) + "/releases/"
-		if params, err := domain.ParseFOTATaskParameters(task.ParametersJSON); err == nil {
-			artifactURL += strconv.FormatInt(params.ReleaseID, 10) + "/binary"
+	if task.Type == domain.TaskTypeFOTA {
+		var err error
+		if artifactURL, err = m.config.FOTAURLs.ForTask(organisationID, task); err != nil {
+			return err
 		}
 	}
 	projection, err := ProjectTask(task, artifactURL)

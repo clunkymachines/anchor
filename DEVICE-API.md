@@ -97,11 +97,13 @@ Task parameter shapes are:
 | --- | --- |
 | `read` | `{"paths":["battery.percent"]}` |
 | `write` | `{"values":[{"path":"interval","value":60}]}` |
-| `fota` | `{"url":"https://anchor.example.com/org/42/releases/9/binary"}` |
+| `fota` | `{"url":"https://anchor.example.com/org/42/releases/9/binary?exp=1784368800&sig=kF3v9QeB0mXw7RrT2uYc5A"}` |
 
 For FOTA, set `ANCHOR_FOTA_DOWNLOAD_BASE_URL` to Anchor's absolute, publicly
-reachable HTTP(S) base URL. The generated artifact route is anonymous; never
-put an organisation Bearer token in an artifact URL.
+reachable HTTP(S) base URL. The generated URL is signed and works without any
+other credential until the task expires. Pass it to the device unchanged,
+including its query string, and never add an organisation Bearer token to it.
+Each check-in that returns the task contains a valid URL.
 
 ## Report task status
 

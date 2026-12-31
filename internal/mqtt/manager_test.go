@@ -12,7 +12,7 @@ import (
 func TestManagerTracksConnectionStatusByGeneration(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager(nil, "", slog.Default())
+	manager := NewManager(nil, nil, slog.Default())
 	initial := manager.MQTTIntegrationStatus()
 	if initial.State != domain.MQTTConnectionDisabled || initial.Reason == "" || initial.UpdatedAt == "" {
 		t.Fatalf("unexpected initial status: %#v", initial)
@@ -36,7 +36,7 @@ func TestManagerTracksConnectionStatusByGeneration(t *testing.T) {
 func TestManagerReportsImmediateClientStartFailure(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager(nil, "", slog.Default())
+	manager := NewManager(nil, nil, slog.Default())
 	err := manager.ApplyMQTTIntegration(context.Background(), domain.MQTTIntegrationConfig{
 		Enabled: true, BrokerURL: "://invalid", ClientID: "anchor", Username: "anchor", Password: "secret",
 	})

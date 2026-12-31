@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"anchor/internal/cve"
 	"anchor/internal/db"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 	"anchor/internal/taskdispatch"
 	staticassets "anchor/static"
 	templateassets "anchor/templates"
@@ -61,7 +63,8 @@ type Server struct {
 	taskPublisher          DeviceTaskPublisher
 	cveScanWorker          CVEScanWorker
 	releaseStorageDir      string
-	fotaDownloadBaseURL    string
+	fotaURLs               *fota.URLs
+	allowUnsignedFirmware  bool
 	coAP                   atomic.Pointer[coAPSettings]
 	coAPInvalidator        CoAPCredentialInvalidator
 	loginAttempts          loginLimiter
@@ -92,7 +95,11 @@ type ServerConfig struct {
 	TaskPublisher          DeviceTaskPublisher
 	CoAPTaskPublisher      DeviceTaskPublisher
 	ReleaseStorageDir      string
-	FOTADownloadBaseURL    string
+	// FOTAURLs signs the firmware URLs sent to devices. Without it, FOTA tasks
+	// cannot be sent and only signed-in users can download firmware.
+	FOTAURLs *fota.URLs
+	// AllowUnsignedFirmware keeps serving the public URLs sent by older versions.
+	AllowUnsignedFirmware  bool
 	CoAPInternalToken      string
 	CoAPIntegrationEnabled bool
 	CoAPIntegrationRuntime CoAPIntegrationRuntime
@@ -643,7 +650,8 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 		taskPublisher:          config.TaskPublisher,
 		cveScanWorker:          config.CVEScanWorker,
 		releaseStorageDir:      config.ReleaseStorageDir,
-		fotaDownloadBaseURL:    strings.TrimRight(strings.TrimSpace(config.FOTADownloadBaseURL), "/"),
+		fotaURLs:               config.FOTAURLs,
+		allowUnsignedFirmware:  config.AllowUnsignedFirmware,
 		coAPInvalidator:        config.CoAPInvalidator,
 	}
 	if server.taskPublisher == nil && server.mqttIntegrationRuntime != nil {
@@ -2353,6 +2361,30 @@ func (s *Server) releaseMutationTarget(w http.ResponseWriter, r *http.Request, o
 	return shell, releaseID, organisationID, true
 }
 
+// firmwareAccessAllowed accepts the signed URL of a task that has not expired,
+// or a signed-in user of the organisation.
+func (s *Server) firmwareAccessAllowed(r *http.Request, organisationID, releaseID int64) bool {
+	query := r.URL.Query()
+	if s.fotaURLs.Verify(organisationID, releaseID, query, time.Now()) {
+		return true
+	}
+	if user, ok := s.userFromRequest(r); ok {
+		organisations, err := s.store.ListOrganisationsForUser(r.Context(), user)
+		if err != nil {
+			s.log().Error("check firmware access", "err", err)
+			return false
+		}
+		if slices.ContainsFunc(organisations, func(organisation domain.Organisation) bool { return organisation.ID == organisationID }) {
+			return true
+		}
+	}
+	if s.allowUnsignedFirmware && !fota.IsSigned(query) {
+		s.log().Warn("served firmware from an unsigned URL", "organisation_id", organisationID, "release_id", releaseID, "remote", r.RemoteAddr)
+		return true
+	}
+	return false
+}
+
 func (s *Server) releaseBinary(w http.ResponseWriter, r *http.Request) {
 	releaseID, err := strconv.ParseInt(r.PathValue("releaseID"), 10, 64)
 	if err != nil || releaseID <= 0 {
@@ -2365,6 +2397,13 @@ func (s *Server) releaseBinary(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+
+	if !s.firmwareAccessAllowed(r, organisationID, releaseID) {
+		http.Error(w, "this firmware link is not valid or has expired", http.StatusForbidden)
+		return
+	}
+	// The answer depends on the session or on the signature.
+	w.Header().Set("Cache-Control", "private")
 
 	release, err := s.store.SoftwareRelease(r.Context(), releaseID, organisationID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -4693,10 +4732,6 @@ func (s *Server) findReleaseOption(ctx context.Context, organisationID int64, re
 	return releaseOptionView{}, false, nil
 }
 
-func releaseBinaryURLPath(releaseID int64, organisationID int64) string {
-	return "/org/" + strconv.FormatInt(organisationID, 10) + "/releases/" + strconv.FormatInt(releaseID, 10) + "/binary"
-}
-
 func releaseDetailURL(releaseID int64, organisationID int64) string {
 	return "/releases/" + strconv.FormatInt(releaseID, 10) + "?organisation_id=" + strconv.FormatInt(organisationID, 10)
 }
@@ -4862,15 +4897,6 @@ func deviceDetailURL(deviceID string, organisationID int64) string {
 
 func deviceModelDetailURL(modelID int64, organisationID int64) string {
 	return "/device-models/" + strconv.FormatInt(modelID, 10) + "?organisation_id=" + strconv.FormatInt(organisationID, 10)
-}
-
-func (s *Server) fotaDownloadURL(releaseID int64, organisationID int64) string {
-	path := releaseBinaryURLPath(releaseID, organisationID)
-	baseURL := strings.TrimRight(strings.TrimSpace(s.fotaDownloadBaseURL), "/")
-	if baseURL == "" {
-		return path
-	}
-	return baseURL + path
 }
 
 func formatDeviceTaskStatus(status string) string {

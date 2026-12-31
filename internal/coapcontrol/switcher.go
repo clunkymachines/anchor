@@ -7,26 +7,27 @@ import (
 
 	"anchor/internal/coapapi"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 )
 
 // Switcher applies persisted CoAP integration settings without replacing the
 // backend task dispatcher. It contains no task queue; tasks stay durable in
 // Anchor until the active frontend accepts a dispatch.
 type Switcher struct {
-	mu                  sync.RWMutex
-	manager             *Manager
-	fotaDownloadBaseURL string
+	mu       sync.RWMutex
+	manager  *Manager
+	fotaURLs *fota.URLs
 }
 
-func NewSwitcher(fotaDownloadBaseURL string) *Switcher {
-	return &Switcher{fotaDownloadBaseURL: fotaDownloadBaseURL}
+func NewSwitcher(fotaURLs *fota.URLs) *Switcher {
+	return &Switcher{fotaURLs: fotaURLs}
 }
 
 func (s *Switcher) ApplyCoAPIntegration(_ context.Context, config domain.CoAPIntegrationConfig) error {
 	var manager *Manager
 	var err error
 	if config.Enabled {
-		manager, err = New(Config{BaseURL: config.FrontendURL, BearerToken: config.BearerToken, FOTADownloadBaseURL: s.fotaDownloadBaseURL})
+		manager, err = New(Config{BaseURL: config.FrontendURL, BearerToken: config.BearerToken, FOTAURLs: s.fotaURLs})
 		if err != nil {
 			return err
 		}

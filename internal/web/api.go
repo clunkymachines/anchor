@@ -330,5 +330,8 @@ func writeAPIError(w http.ResponseWriter, status int, code string, message strin
 func writeAPIJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	encoder := json.NewEncoder(w)
+	// Small devices may not decode \u0026, the default form of the & in URLs.
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
 }

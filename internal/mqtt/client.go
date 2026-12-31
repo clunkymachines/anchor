@@ -12,6 +12,7 @@ import (
 
 	"anchor/internal/db"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 
 	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/paho"
@@ -22,15 +23,15 @@ const DataTopicFilter = "dev/+/+/data"
 
 // Config contains the broker connection settings for Anchor's internal MQTT client.
 type Config struct {
-	BrokerURL           string
-	ClientID            string
-	Username            string
-	Password            string
-	QoS                 byte
-	FOTADownloadBaseURL string
-	OnConnected         func()
-	OnDisconnected      func()
-	OnConnectError      func(error)
+	BrokerURL      string
+	ClientID       string
+	Username       string
+	Password       string
+	QoS            byte
+	FOTAURLs       *fota.URLs
+	OnConnected    func()
+	OnDisconnected func()
+	OnConnectError func(error)
 }
 
 // Client owns Anchor's internal MQTT connection.

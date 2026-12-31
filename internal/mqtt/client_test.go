@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"anchor/internal/db"
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/fxamacker/cbor/v2"
@@ -262,7 +264,8 @@ func TestDeviceTaskPublishBuildsCBORDocument(t *testing.T) {
 		ParametersJSON: `{"release_id":9}`,
 		Status:         db.DeviceTaskStatusPending,
 		CreatedAt:      "2026-06-06T08:00:00Z",
-	}, "https://anchor.example.com", 1)
+		ExpiresAt:      "2026-06-13T08:00:00Z",
+	}, fota.New("https://anchor.example.com", []byte("test-key")), 1)
 	if err != nil {
 		t.Fatalf("build publish: %v", err)
 	}
@@ -276,7 +279,8 @@ func TestDeviceTaskPublishBuildsCBORDocument(t *testing.T) {
 	}
 	payload = normalizeDecodedValue(payload).(map[string]any)
 	parameters, _ := payload["parameters"].(map[string]any)
-	if payload["task"] != int64(7) || payload["type"] != "fota" || parameters["url"] != "https://anchor.example.com/org/42/releases/9/binary" || payload["status"] != "pending" {
+	firmwareURL, _ := parameters["url"].(string)
+	if payload["task"] != int64(7) || payload["type"] != "fota" || !strings.HasPrefix(firmwareURL, "https://anchor.example.com/org/42/releases/9/binary?exp=1781337600&sig=") || payload["status"] != "pending" {
 		t.Fatalf("unexpected publish payload: %#v", payload)
 	}
 }

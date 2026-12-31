@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"anchor/internal/domain"
+	"anchor/internal/fota"
 
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/fxamacker/cbor/v2"
@@ -17,7 +16,7 @@ import (
 
 // PublishDeviceTask publishes one device task to the device's MQTT task topic.
 func (c *Client) PublishDeviceTask(ctx context.Context, task domain.DeviceTask, organisationID int64) error {
-	publish, err := deviceTaskPublish(organisationID, task, c.config.FOTADownloadBaseURL, c.config.QoS)
+	publish, err := deviceTaskPublish(organisationID, task, c.config.FOTAURLs, c.config.QoS)
 	if err != nil {
 		return err
 	}
@@ -57,8 +56,8 @@ func (c *Client) PublishPendingDeviceTasks(ctx context.Context, deviceID string,
 }
 
 // deviceTaskPublish builds the MQTT publish packet for an Anchor device task.
-func deviceTaskPublish(organisationID int64, task domain.DeviceTask, fotaDownloadBaseURL string, qos byte) (*paho.Publish, error) {
-	parameters, err := taskParametersForMQTT(organisationID, task, fotaDownloadBaseURL)
+func deviceTaskPublish(organisationID int64, task domain.DeviceTask, fotaURLs *fota.URLs, qos byte) (*paho.Publish, error) {
+	parameters, err := taskParametersForMQTT(organisationID, task, fotaURLs)
 	if err != nil {
 		return nil, err
 	}
@@ -83,18 +82,16 @@ func deviceTaskPublish(organisationID int64, task domain.DeviceTask, fotaDownloa
 	}, nil
 }
 
-func taskParametersForMQTT(organisationID int64, task domain.DeviceTask, fotaDownloadBaseURL string) (any, error) {
+func taskParametersForMQTT(organisationID int64, task domain.DeviceTask, fotaURLs *fota.URLs) (any, error) {
 	switch task.Type {
 	case domain.TaskTypeRead, domain.TaskTypeWrite:
 		return decodeTaskParametersJSON(task.ParametersJSON)
 	case domain.TaskTypeFOTA:
-		params, err := domain.ParseFOTATaskParameters(task.ParametersJSON)
+		firmwareURL, err := fotaURLs.ForTask(organisationID, task)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{
-			"url": fotaDownloadURL(params.ReleaseID, organisationID, fotaDownloadBaseURL),
-		}, nil
+		return map[string]any{"url": firmwareURL}, nil
 	default:
 		return nil, fmt.Errorf("unsupported task type %q", task.Type)
 	}
@@ -133,15 +130,6 @@ func normalizeJSONNumbers(value any) any {
 	default:
 		return value
 	}
-}
-
-func fotaDownloadURL(releaseID int64, organisationID int64, baseURL string) string {
-	path := "/org/" + strconv.FormatInt(organisationID, 10) + "/releases/" + strconv.FormatInt(releaseID, 10) + "/binary"
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		return path
-	}
-	return baseURL + path
 }
 
 // taskTopic formats the per-device topic used for Anchor-to-device task messages.

@@ -108,7 +108,7 @@ Example decoded FOTA task:
   "task": 9,
   "type": "fota",
   "parameters": {
-    "url": "https://anchor.example.com/org/42/releases/9/binary"
+    "url": "https://anchor.example.com/org/42/releases/9/binary?exp=1781337600&sig=kF3v9QeB0mXw7RrT2uYc5A"
   },
   "status": "pending",
   "created_at": "2026-06-06T17:32:14Z"
@@ -123,7 +123,9 @@ Fields:
 - `status`: Initial task status, usually `pending`.
 - `created_at`: RFC3339 creation time.
 
-FOTA download URLs are public. Configure the URL base with:
+The FOTA download URL is signed: it needs no other credential, opens only this release, and stops working when the task expires. Devices must request it unchanged, including the query string, which makes it about 45 characters longer than the path. `Range` requests are supported.
+
+Configure the URL base with:
 
 ```sh
 ANCHOR_FOTA_DOWNLOAD_BASE_URL=https://anchor.example.com
@@ -132,7 +134,7 @@ ANCHOR_FOTA_DOWNLOAD_BASE_URL=https://anchor.example.com
 If unset, Anchor sends a relative path such as:
 
 ```text
-/org/42/releases/9/binary
+/org/42/releases/9/binary?exp=1781337600&sig=kF3v9QeB0mXw7RrT2uYc5A
 ```
 
 Read task values are reported as normal telemetry on `dev/{orgID}/{deviceID}/data`. Task status remains a separate device-reported update.
