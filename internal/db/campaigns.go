@@ -505,10 +505,10 @@ func validateCampaignDeviceIDs(deviceIDs []string) error {
 	return nil
 }
 
-// ListCampaigns returns an organisation's campaigns newest first with task counts.
-func (s *Store) ListCampaigns(ctx context.Context, organisationID int64) ([]domain.Campaign, error) {
-	query := `
-		SELECT c.id, c.organisation_id, c.name, c.task_type, c.parameters_json, c.task_ttl_seconds, c.status, c.created_at, c.finished_at, c.canceled_at,
+// campaignWithCountsColumns matches scanCampaignWithCounts. Queries group by the
+// campaigns primary key, which determines every other campaign column.
+const campaignWithCountsColumns = `c.id, c.organisation_id, c.name, c.task_type, c.parameters_json, c.task_ttl_seconds, c.status, c.created_at, c.finished_at, c.canceled_at,
+			c.target_type, c.target_device_ids, c.target_tag, c.target_model_id, c.target_model_name,
 			COUNT(t.id),
 			COALESCE(SUM(CASE WHEN t.status = 'queued' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN t.status = 'pending' THEN 1 ELSE 0 END), 0),
@@ -516,11 +516,16 @@ func (s *Store) ListCampaigns(ctx context.Context, organisationID int64) ([]doma
 			COALESCE(SUM(CASE WHEN t.status = 'success' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN t.status = 'failure' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN t.status = 'expired' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'canceled' THEN 1 ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN t.status = 'canceled' THEN 1 ELSE 0 END), 0)`
+
+// ListCampaigns returns an organisation's campaigns newest first with task counts.
+func (s *Store) ListCampaigns(ctx context.Context, organisationID int64) ([]domain.Campaign, error) {
+	query := `
+		SELECT ` + campaignWithCountsColumns + `
 		FROM campaigns c
 		LEFT JOIN device_tasks t ON t.campaign_id = c.id
 		WHERE c.organisation_id = ?
-		GROUP BY c.id, c.organisation_id, c.name, c.task_type, c.parameters_json, c.task_ttl_seconds, c.status, c.created_at, c.finished_at, c.canceled_at
+		GROUP BY c.id
 		ORDER BY c.created_at DESC, c.id DESC
 	`
 	args := []any{organisationID}
@@ -538,9 +543,6 @@ func (s *Store) ListCampaigns(ctx context.Context, organisationID int64) ([]doma
 		if err != nil {
 			return nil, err
 		}
-		if err := s.loadCampaignTarget(ctx, &campaign); err != nil {
-			return nil, err
-		}
 		campaigns = append(campaigns, campaign)
 	}
 	return campaigns, rows.Err()
@@ -549,19 +551,11 @@ func (s *Store) ListCampaigns(ctx context.Context, organisationID int64) ([]doma
 // Campaign returns one organisation-scoped campaign with its task counts.
 func (s *Store) Campaign(ctx context.Context, organisationID int64, campaignID int64) (domain.Campaign, error) {
 	query := `
-		SELECT c.id, c.organisation_id, c.name, c.task_type, c.parameters_json, c.task_ttl_seconds, c.status, c.created_at, c.finished_at, c.canceled_at,
-			COUNT(t.id),
-			COALESCE(SUM(CASE WHEN t.status = 'queued' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'pending' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'in_progress' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'success' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'failure' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'expired' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN t.status = 'canceled' THEN 1 ELSE 0 END), 0)
+		SELECT ` + campaignWithCountsColumns + `
 		FROM campaigns c
 		LEFT JOIN device_tasks t ON t.campaign_id = c.id
 		WHERE c.organisation_id = ? AND c.id = ?
-		GROUP BY c.id, c.organisation_id, c.name, c.task_type, c.parameters_json, c.task_ttl_seconds, c.status, c.created_at, c.finished_at, c.canceled_at
+		GROUP BY c.id
 	`
 	args := []any{organisationID, campaignID}
 	if s.isPostgres() {
@@ -571,39 +565,7 @@ func (s *Store) Campaign(ctx context.Context, organisationID int64, campaignID i
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Campaign{}, ErrNotFound
 	}
-	if err != nil {
-		return campaign, err
-	}
-	if err := s.loadCampaignTarget(ctx, &campaign); err != nil {
-		return domain.Campaign{}, err
-	}
-	return campaign, nil
-}
-
-func (s *Store) loadCampaignTarget(ctx context.Context, campaign *domain.Campaign) error {
-	q := `SELECT target_type, target_device_ids, target_tag, target_model_id, target_model_name FROM campaigns WHERE id = ? AND organisation_id = ?`
-	if s.isPostgres() {
-		q = `SELECT target_type, target_device_ids, target_tag, target_model_id, target_model_name FROM campaigns WHERE id = $1 AND organisation_id = $2`
-	}
-	var ids string
-	var tag, name nullableString
-	var model nullableInt64
-	if err := s.readDB.QueryRowContext(ctx, q, campaign.ID, campaign.OrganisationID).Scan(&campaign.TargetType, &ids, &tag, &model, &name); err != nil {
-		return err
-	}
-	if err := json.Unmarshal([]byte(ids), &campaign.TargetDeviceIDs); err != nil {
-		return fmt.Errorf("decode campaign target ids: %w", err)
-	}
-	if tag.Valid {
-		campaign.TargetTag = tag.String
-	}
-	if model.Valid {
-		campaign.TargetModelID = model.Int64
-	}
-	if name.Valid {
-		campaign.TargetModelName = name.String
-	}
-	return nil
+	return campaign, err
 }
 
 // ListCampaignTasks returns a filtered page of tasks for one organisation-scoped campaign.
@@ -794,6 +756,10 @@ func scanCampaignWithCounts(row deviceTaskScanner) (domain.Campaign, error) {
 		campaign   domain.Campaign
 		finishedAt nullableString
 		canceledAt nullableString
+		targetIDs  string
+		targetTag  nullableString
+		modelID    nullableInt64
+		modelName  nullableString
 	)
 	if err := row.Scan(
 		&campaign.ID,
@@ -806,6 +772,11 @@ func scanCampaignWithCounts(row deviceTaskScanner) (domain.Campaign, error) {
 		&campaign.CreatedAt,
 		&finishedAt,
 		&canceledAt,
+		&campaign.TargetType,
+		&targetIDs,
+		&targetTag,
+		&modelID,
+		&modelName,
 		&campaign.TargetCount,
 		&campaign.Counts.Queued,
 		&campaign.Counts.Pending,
@@ -823,5 +794,11 @@ func scanCampaignWithCounts(row deviceTaskScanner) (domain.Campaign, error) {
 	if canceledAt.Valid {
 		campaign.CanceledAt = canceledAt.String
 	}
+	if err := json.Unmarshal([]byte(targetIDs), &campaign.TargetDeviceIDs); err != nil {
+		return domain.Campaign{}, fmt.Errorf("decode campaign target ids: %w", err)
+	}
+	campaign.TargetTag = targetTag.String
+	campaign.TargetModelID = modelID.Int64
+	campaign.TargetModelName = modelName.String
 	return campaign, nil
 }

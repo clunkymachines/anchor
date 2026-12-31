@@ -303,10 +303,6 @@ func (s *Store) listDevicePageRows(ctx context.Context, query DeviceListQuery, p
 			return nil, err
 		}
 		device.SoftwareVersions = domain.SoftwareVersions(versions)
-		device.Tags, err = s.DeviceTags(ctx, device.ID, device.OrganisationID)
-		if err != nil {
-			return nil, err
-		}
 		device.LastEventReceivedMS = device.LastSeenMS
 		status := domain.CalculateDeviceCVEStatus(false, domain.CVEImpactStatus{})
 		if releaseID.Valid {
@@ -330,7 +326,49 @@ func (s *Store) listDevicePageRows(ctx context.Context, query DeviceListQuery, p
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Give the connection back before the next query. Holding it while waiting
+	// for a second one deadlocks the read pool under concurrent requests.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := s.loadDevicePageTags(ctx, query.OrganisationID, deviceRows); err != nil {
+		return nil, err
+	}
 	return deviceRows, nil
+}
+
+// loadDevicePageTags fills the tags of a whole page with one query.
+func (s *Store) loadDevicePageTags(ctx context.Context, organisationID int64, deviceRows []domain.DeviceListRow) error {
+	if len(deviceRows) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(deviceRows)+1)
+	args = append(args, organisationID)
+	positions := make(map[string]int, len(deviceRows))
+	for i := range deviceRows {
+		deviceRows[i].Device.Tags = []string{}
+		positions[deviceRows[i].Device.ID] = i
+		args = append(args, deviceRows[i].Device.ID)
+	}
+	query := `SELECT device_id, tag FROM device_tags WHERE organisation_id = ? AND device_id IN (?` + strings.Repeat(", ?", len(deviceRows)-1) + `) ORDER BY device_id, tag`
+	if s.isPostgres() {
+		query = numberedPlaceholders(query)
+	}
+	rows, err := s.readDB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var deviceID, tag string
+		if err := rows.Scan(&deviceID, &tag); err != nil {
+			return err
+		}
+		if i, ok := positions[deviceID]; ok {
+			deviceRows[i].Device.Tags = append(deviceRows[i].Device.Tags, tag)
+		}
+	}
+	return rows.Err()
 }
 
 func scanCVEImpactStatusFields(statusValue nullableString, activeCount nullableInt64, highestSeverity nullableString, latestAttemptedID nullableInt64, latestSuccessfulID nullableInt64, latestScanWarning nullableString) domain.CVEImpactStatus {
