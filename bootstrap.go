@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
+	"os"
 
 	"anchor/internal/db"
 	"anchor/internal/domain"
@@ -23,7 +25,11 @@ func ensureBootstrapData(ctx context.Context, store *db.Store) error {
 	}
 
 	name := envOrDefault("ANCHOR_ADMIN_NAME", "Anchor Admin")
-	password := envOrDefault("ANCHOR_ADMIN_PASSWORD", "anchor")
+	password := os.Getenv("ANCHOR_ADMIN_PASSWORD")
+	generated := password == ""
+	if generated {
+		password = rand.Text()
+	}
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -40,6 +46,11 @@ func ensureBootstrapData(ctx context.Context, store *db.Store) error {
 		return err
 	}
 
+	if generated {
+		// This is the only place where the password can be read.
+		slog.Warn("created bootstrap admin user with a generated password; sign in and change it", "email", email, "password", password)
+		return nil
+	}
 	slog.Info("created bootstrap admin user", "email", email)
 	return nil
 }

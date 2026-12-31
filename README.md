@@ -52,7 +52,7 @@ Anchor creates `anchor.db`, the administrator account, and a personal organisati
 
 On an existing database, `ANCHOR_ADMIN_EMAIL` only recovers an instance that has no Anchor administrator left: the account with that address becomes administrator at the next start. It never promotes a second administrator.
 
-For a disposable local start, the default password is `anchor`. Do not use that default outside local development.
+Without `ANCHOR_ADMIN_PASSWORD`, Anchor generates a random password on the first run and prints it once in its log. Sign in with it and change it in **Settings**.
 
 ## Builds and GitHub Releases
 
@@ -171,7 +171,7 @@ Anchor reads application and bootstrap settings from environment variables:
 | `ANCHOR_DB_DSN` | none | Database DSN; required for PostgreSQL |
 | `ANCHOR_ADMIN_EMAIL` | `admin@anchor.local` | Email of the first administrator; also restores administrator rights to that account when none is left |
 | `ANCHOR_ADMIN_NAME` | `Anchor Admin` | Bootstrap administrator display name |
-| `ANCHOR_ADMIN_PASSWORD` | `anchor` | Bootstrap administrator password |
+| `ANCHOR_ADMIN_PASSWORD` | random | Bootstrap administrator password; when unset, a random one is printed once in the log |
 | `ANCHOR_FOTA_DOWNLOAD_BASE_URL` | none | Absolute public HTTP(S) URL used in relayed API and CoAP FOTA tasks |
 | `ANCHOR_GRYPE_PATH` | `grype` from `PATH` | Grype executable used for CVE scans |
 | `ANCHOR_COAP_ENABLED` | unset/disabled | Enable the CoAP frontend integration |

@@ -1284,7 +1284,7 @@ func TestInvitationSignupCreatesAccountAndSession(t *testing.T) {
 	server := testServerWithTemplates(t, store)
 	req := httptest.NewRequest(http.MethodPost, "/invitations/"+invite.Token, strings.NewReader(url.Values{
 		"name":     {"New User"},
-		"password": {"secret"},
+		"password": {"a-good-secret"},
 	}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetPathValue("token", invite.Token)

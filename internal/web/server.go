@@ -3373,6 +3373,15 @@ func (s *Server) invitationSignupPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if problem := userPasswordProblem(password); problem != "" {
+		s.renderInvitationSignup(w, invitationSignupPageData{
+			Invitation: invitation,
+			Error:      "Password " + problem + ".",
+			Name:       name,
+		})
+		return
+	}
+
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		http.Error(w, "credential error", http.StatusInternalServerError)

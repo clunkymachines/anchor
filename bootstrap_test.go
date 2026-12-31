@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"anchor/internal/db"
 	"anchor/internal/domain"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func openBootstrapStore(t *testing.T) *db.Store {
@@ -74,5 +80,50 @@ func TestBootstrapRecoversAnInstanceWithoutAdmin(t *testing.T) {
 	}
 	if !bootstrapUserIsAdmin(t, store, "member@example.com") || bootstrapUserIsAdmin(t, store, "other@example.com") {
 		t.Fatal("expected only ANCHOR_ADMIN_EMAIL to recover admin rights")
+	}
+}
+
+func TestBootstrapGeneratesAndPrintsAPasswordOnce(t *testing.T) {
+	t.Setenv("ANCHOR_ADMIN_EMAIL", "admin@example.com")
+	t.Setenv("ANCHOR_ADMIN_PASSWORD", "")
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx := context.Background()
+	store := openBootstrapStore(t)
+
+	for range 2 {
+		if err := ensureBootstrapData(ctx, store); err != nil {
+			t.Fatalf("bootstrap: %v", err)
+		}
+	}
+	user, err := store.FindUserByEmail(ctx, "admin@example.com")
+	if err != nil {
+		t.Fatalf("find admin: %v", err)
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte("anchor")) == nil {
+		t.Fatal("the administrator still gets the well-known password")
+	}
+	printed := regexp.MustCompile(` password=(\S+)`).FindAllStringSubmatch(output.String(), -1)
+	if len(printed) != 1 || len(printed[0][1]) < 20 {
+		t.Fatalf("expected one generated password in the log, got %q", output.String())
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(printed[0][1])) != nil {
+		t.Fatal("the printed password does not open the account")
+	}
+}
+
+func TestBootstrapNeverPrintsAChosenPassword(t *testing.T) {
+	t.Setenv("ANCHOR_ADMIN_PASSWORD", "chosen-password")
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	if err := ensureBootstrapData(context.Background(), openBootstrapStore(t)); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if strings.Contains(output.String(), "chosen-password") {
+		t.Fatalf("the chosen password was logged: %q", output.String())
 	}
 }

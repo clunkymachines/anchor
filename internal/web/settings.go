@@ -110,13 +110,8 @@ func (s *Server) settingsPasswordPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newPassword := r.FormValue("new_password")
-	if utf8.RuneCountInString(newPassword) < minUserPasswordLength {
-		data.PasswordError = "New password must be at least 8 characters."
-		s.renderSettings(w, data)
-		return
-	}
-	if len([]byte(newPassword)) > maxUserPasswordLength {
-		data.PasswordError = "New password must be at most 72 bytes."
+	if problem := userPasswordProblem(newPassword); problem != "" {
+		data.PasswordError = "New password " + problem + "."
 		s.renderSettings(w, data)
 		return
 	}
@@ -168,4 +163,16 @@ func (s *Server) renderSettings(w http.ResponseWriter, data settingsPageData) {
 	if err := s.render(w, http.StatusOK, data, "settings.html"); err != nil {
 		http.Error(w, "template error", http.StatusInternalServerError)
 	}
+}
+
+// userPasswordProblem says why a password chosen by a user is refused, or
+// returns an empty string. bcrypt ignores what follows the first 72 bytes.
+func userPasswordProblem(password string) string {
+	if utf8.RuneCountInString(password) < minUserPasswordLength {
+		return "must be at least 8 characters"
+	}
+	if len(password) > maxUserPasswordLength {
+		return "must be at most 72 bytes"
+	}
+	return ""
 }
