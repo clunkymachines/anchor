@@ -332,7 +332,6 @@ type deviceModelsPageData struct {
 
 type deviceModelCreatePageData struct {
 	Shell          shellPageData
-	Releases       []releaseOptionView
 	ModelFormError string
 }
 
@@ -1916,22 +1915,10 @@ func (s *Server) deviceModelsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var expectedReleaseID *int64
-	releaseValue := strings.TrimSpace(r.FormValue("expected_release_id"))
-	if releaseValue != "" {
-		releaseID, err := strconv.ParseInt(releaseValue, 10, 64)
-		if err != nil || releaseID <= 0 {
-			s.renderDeviceModelNewForOrganisationWithError(w, r, shell, organisationID, "Choose a valid expected release.")
-			return
-		}
-		if _, err := s.store.SoftwareRelease(r.Context(), releaseID, organisationID); errors.Is(err, db.ErrNotFound) {
-			s.renderDeviceModelNewForOrganisationWithError(w, r, shell, organisationID, "Choose a release from this organisation.")
-			return
-		} else if err != nil {
-			http.Error(w, "release query error", http.StatusInternalServerError)
-			return
-		}
-		expectedReleaseID = &releaseID
+	// A new model has no release yet, so any release belongs to another model.
+	if strings.TrimSpace(r.FormValue("expected_release_id")) != "" {
+		s.renderDeviceModelNewForOrganisationWithError(w, r, shell, organisationID, "Create the model first, then choose its expected release.")
+		return
 	}
 
 	_, err = s.store.CreateDeviceModel(r.Context(), domain.DeviceModel{
@@ -1939,7 +1926,6 @@ func (s *Server) deviceModelsPost(w http.ResponseWriter, r *http.Request) {
 		Name:                     name,
 		ExpectedHeartbeatSeconds: expectedHeartbeatSeconds,
 		ExpectedProtocol:         expectedProtocol,
-		ExpectedReleaseID:        expectedReleaseID,
 	})
 	if errors.Is(err, db.ErrConflict) {
 		s.renderDeviceModelNewForOrganisationWithError(w, r, shell, organisationID, "A device model with this name already exists.")
@@ -1989,11 +1975,13 @@ func (s *Server) deviceModelExpectedReleasePost(w http.ResponseWriter, r *http.R
 			s.renderDeviceModelDetailForOrganisationWithError(w, r, shell, organisationID, modelID, "Choose a valid expected release.")
 			return
 		}
-		if _, err := s.store.SoftwareRelease(r.Context(), releaseID, organisationID); errors.Is(err, db.ErrNotFound) {
-			s.renderDeviceModelDetailForOrganisationWithError(w, r, shell, organisationID, modelID, "Choose a release from this organisation.")
-			return
-		} else if err != nil {
+		release, err := s.store.SoftwareRelease(r.Context(), releaseID, organisationID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "release query error", http.StatusInternalServerError)
+			return
+		}
+		if err != nil || release.DeviceModelID != modelID {
+			s.renderDeviceModelDetailForOrganisationWithError(w, r, shell, organisationID, modelID, "Choose a release of this device model.")
 			return
 		}
 		expectedReleaseID = &releaseID
@@ -3963,13 +3951,8 @@ func (s *Server) loadDeviceModelsPageData(ctx context.Context, shell shellPageDa
 
 func (s *Server) loadDeviceModelCreatePageData(ctx context.Context, shell shellPageData, organisationID int64, formError string) (deviceModelCreatePageData, error) {
 	shell.SelectedOrganisationID = organisationID
-	releases, err := s.loadReleaseOptions(ctx, organisationID)
-	if err != nil {
-		return deviceModelCreatePageData{}, err
-	}
 	return deviceModelCreatePageData{
 		Shell:          shell,
-		Releases:       releases,
 		ModelFormError: formError,
 	}, nil
 }
@@ -3980,7 +3963,7 @@ func (s *Server) loadDeviceModelDetailPageData(ctx context.Context, shell shellP
 	if err != nil {
 		return deviceModelDetailPageData{}, err
 	}
-	releases, err := s.loadReleaseOptions(ctx, organisationID)
+	releases, err := s.loadModelReleaseOptions(ctx, organisationID, modelID)
 	if err != nil {
 		return deviceModelDetailPageData{}, err
 	}
@@ -4190,14 +4173,9 @@ func (s *Server) loadDeviceTaskLaunchPageData(ctx context.Context, shell shellPa
 	connectivity := deviceConnectivity(detail.Device, time.Now())
 	var releases []releaseOptionView
 	if taskType == domain.TaskTypeFOTA {
-		options, err := s.loadReleaseOptions(ctx, organisationID)
+		releases, err = s.loadModelReleaseOptions(ctx, organisationID, detail.Device.DeviceModelID)
 		if err != nil {
 			return deviceTaskLaunchPageData{}, err
-		}
-		for _, option := range options {
-			if option.DeviceModelID == detail.Device.DeviceModelID {
-				releases = append(releases, option)
-			}
 		}
 	}
 
@@ -4410,6 +4388,17 @@ func (s *Server) loadReleaseOptions(ctx context.Context, organisationID int64) (
 		})
 	}
 	return options, nil
+}
+
+// loadModelReleaseOptions returns the releases that devices of one model can run.
+func (s *Server) loadModelReleaseOptions(ctx context.Context, organisationID int64, modelID int64) ([]releaseOptionView, error) {
+	options, err := s.loadReleaseOptions(ctx, organisationID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(options, func(option releaseOptionView) bool {
+		return option.DeviceModelID != modelID
+	}), nil
 }
 
 func deviceTaskSummary(task domain.DeviceTask) string {

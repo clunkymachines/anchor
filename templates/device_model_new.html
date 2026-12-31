@@ -41,15 +41,6 @@
 											<option value="lwm2m" disabled>LwM2M (unsupported)</option>
 										</select>
 									</label>
-									<label class="field">
-										<span class="field-label">Expected release</span>
-										<select class="input" name="expected_release_id">
-											<option value="">None</option>
-											{{range .Releases}}
-												<option value="{{.ID}}">{{.Label}}</option>
-											{{end}}
-										</select>
-									</label>
 								</div>
 								<div class="form-actions">
 									<button class="button button-primary" type="submit">Create model</button>

@@ -65,6 +65,10 @@ test.describe("Releases and vulnerabilities", () => {
     const secondID = await createModel(page, { name: second, protocol: "api" });
     await createRelease(page, { modelID: firstID, modelName: first, version: "1.1.0" });
     await createRelease(page, { modelID: secondID, modelName: second, version: "9.9.9" });
+    await page.goto("/device-models/new");
+    await expect(page.getByLabel("Name")).toBeVisible();
+    await expect(page.locator("[name=expected_release_id]"), "a new model has no release to offer").toHaveCount(0);
+
     await page.goto(`/device-models/${firstID}`);
     const options = page.locator("[name=expected_release_id] option");
     await expect(options.filter({ hasText: first })).toHaveCount(1);

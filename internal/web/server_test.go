@@ -413,7 +413,7 @@ func TestDeviceCampaignMenuSubmitsSelectedTaskType(t *testing.T) {
 	}
 }
 
-func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
+func TestDeviceModelsPostCreatesModelThenSetsExpectedRelease(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -444,27 +444,12 @@ func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add user to organisation: %v", err)
 	}
-	releaseModelID := testDeviceModelID(t, store, organisationID, "Release target")
-	releaseID, err := store.CreateSoftwareRelease(ctx, domain.SoftwareRelease{
-		OrganisationID:      organisationID,
-		DeviceModelID:       releaseModelID,
-		Version:             "1.2.3",
-		ArtifactPath:        "1/firmware.bin",
-		ArtifactFilename:    "firmware.bin",
-		ArtifactContentType: "application/octet-stream",
-		ArtifactSizeBytes:   4,
-	})
-	if err != nil {
-		t.Fatalf("create release: %v", err)
-	}
-
 	server := &Server{store: store}
 	req := formRequest(http.MethodPost, "/device-models", url.Values{
 		"organisation_id":            {strconv.FormatInt(organisationID, 10)},
 		"name":                       {"Gateway v1"},
 		"expected_heartbeat_seconds": {"120"},
 		"expected_protocol":          {"mqtt"},
-		"expected_release_id":        {strconv.FormatInt(releaseID, 10)},
 	}, domain.User{ID: userID, Email: "member@example.com"})
 	res := httptest.NewRecorder()
 	server.deviceModelsPost(res, req)
@@ -486,8 +471,8 @@ func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
 	if createdModel == nil || createdModel.ExpectedHeartbeatSeconds != 120 || createdModel.ExpectedProtocol != "mqtt" {
 		t.Fatalf("unexpected device model: %#v", models)
 	}
-	if createdModel.ExpectedReleaseID == nil || *createdModel.ExpectedReleaseID != releaseID || createdModel.ExpectedReleaseVersion != "1.2.3" {
-		t.Fatalf("unexpected expected release on model: %#v", createdModel)
+	if createdModel.ExpectedReleaseID != nil {
+		t.Fatalf("a new model has an expected release: %#v", createdModel)
 	}
 
 	server = testServerWithTemplates(t, store)
@@ -523,12 +508,37 @@ func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
 		`method="post" action="/device-models"`,
 		`name="expected_heartbeat_seconds"`,
 		`name="expected_protocol"`,
-		`name="expected_release_id"`,
 		"Back to models",
 	} {
 		if !strings.Contains(newBody, expected) {
 			t.Fatalf("expected device model create page to contain %q, got %q", expected, newBody)
 		}
+	}
+
+	if strings.Contains(newBody, `name="expected_release_id"`) {
+		t.Fatal("the create page offers a release, which can only belong to another model")
+	}
+
+	releaseID := testRelease(t, store, organisationID, createdModel.ID, "1.2.3")
+	otherReleaseID := testRelease(t, store, organisationID, testDeviceModelID(t, store, organisationID, "Other model"), "9.9.9")
+	setExpectedRelease := func(releaseID int64) *httptest.ResponseRecorder {
+		req := formRequest(http.MethodPost, "/device-models/"+strconv.FormatInt(createdModel.ID, 10)+"/expected-release", url.Values{
+			"organisation_id":     {strconv.FormatInt(organisationID, 10)},
+			"expected_release_id": {strconv.FormatInt(releaseID, 10)},
+		}, user)
+		req.SetPathValue("modelID", strconv.FormatInt(createdModel.ID, 10))
+		res := httptest.NewRecorder()
+		server.deviceModelExpectedReleasePost(res, req)
+		return res
+	}
+	if res := setExpectedRelease(otherReleaseID); res.Code == http.StatusSeeOther || !strings.Contains(res.Body.String(), "Choose a release of this device model.") {
+		t.Fatalf("a release of another model is accepted: code=%d body=%q", res.Code, res.Body.String())
+	}
+	if model, err := store.DeviceModel(ctx, createdModel.ID, organisationID); err != nil || model.ExpectedReleaseID != nil {
+		t.Fatalf("the refused release is saved: model=%#v err=%v", model, err)
+	}
+	if res := setExpectedRelease(releaseID); res.Code != http.StatusSeeOther {
+		t.Fatalf("set expected release: code=%d body=%q", res.Code, res.Body.String())
 	}
 
 	detailReq := httptest.NewRequest(http.MethodGet, "/device-models/"+strconv.FormatInt(createdModel.ID, 10)+"?organisation_id="+strconv.FormatInt(organisationID, 10), nil)
@@ -550,6 +560,9 @@ func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
 			t.Fatalf("expected device model detail page to contain %q, got %q", expected, detailBody)
 		}
 	}
+	if strings.Contains(detailBody, "9.9.9") {
+		t.Fatal("the detail page offers a release of another model")
+	}
 
 	clearReq := formRequest(http.MethodPost, "/device-models/"+strconv.FormatInt(createdModel.ID, 10)+"/expected-release", url.Values{
 		"organisation_id":     {strconv.FormatInt(organisationID, 10)},
@@ -570,6 +583,42 @@ func TestDeviceModelsPostCreatesModelWithExpectedRelease(t *testing.T) {
 	}
 	if updatedModel.ExpectedReleaseID != nil || updatedModel.ExpectedReleaseVersion != "" {
 		t.Fatalf("expected release to be cleared, got %#v", updatedModel)
+	}
+}
+
+func TestDeviceModelsPostRefusesExpectedRelease(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, err := db.Open(ctx, db.Config{Dialect: db.DialectSQLite, DSN: filepath.Join(t.TempDir(), "anchor.db")})
+	if err != nil {
+		t.Fatalf("open sqlite store: %v", err)
+	}
+	defer store.Close()
+	userID, err := store.CreateUser(ctx, domain.User{Email: "admin@example.com", Name: "Admin", PasswordHash: "hash", IsAdmin: true})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	organisationID, err := store.CreateOrganisation(ctx, domain.Organisation{Name: "Test Org"})
+	if err != nil {
+		t.Fatalf("create organisation: %v", err)
+	}
+	releaseID := testRelease(t, store, organisationID, testDeviceModelID(t, store, organisationID, "Other model"), "9.9.9")
+
+	res := httptest.NewRecorder()
+	testServerWithTemplates(t, store).deviceModelsPost(res, formRequest(http.MethodPost, "/device-models", url.Values{
+		"organisation_id":            {strconv.FormatInt(organisationID, 10)},
+		"name":                       {"Gateway v1"},
+		"expected_heartbeat_seconds": {"120"},
+		"expected_protocol":          {"mqtt"},
+		"expected_release_id":        {strconv.FormatInt(releaseID, 10)},
+	}, domain.User{ID: userID, Email: "admin@example.com", IsAdmin: true}))
+	if res.Code == http.StatusSeeOther || !strings.Contains(res.Body.String(), "Create the model first") {
+		t.Fatalf("a new model accepts a release of another model: code=%d body=%q", res.Code, res.Body.String())
+	}
+	models, err := store.ListDeviceModels(ctx, organisationID)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("models=%#v err=%v, want only the other model", models, err)
 	}
 }
 
