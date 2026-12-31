@@ -170,23 +170,20 @@ func (s *Server) coAPIntegrationPost(w http.ResponseWriter, r *http.Request) {
 		s.renderIntegrations(w, data)
 		return
 	}
-	s.coAPInternalToken = config.BearerToken
-	s.coAPIntegrationEnabled = config.Enabled
-	if runtime, ok := s.coAPIntegrationRuntime.(CoAPConfigRuntime); ok {
-		if err := runtime.ApplyCoAPIntegration(r.Context(), config); err != nil {
-			http.Error(w, "could not apply CoAP integration", http.StatusBadGateway)
-			return
+	settings := coAPSettings{token: config.BearerToken, enabled: config.Enabled, runtime: s.coAPSettings().runtime}
+	managed, isManaged := settings.runtime.(CoAPConfigRuntime)
+	if !isManaged {
+		if !config.Enabled {
+			settings.runtime = nil
+		} else if runtime, err := coapcontrol.New(coapcontrol.Config{BaseURL: config.FrontendURL, BearerToken: config.BearerToken}); err == nil {
+			settings.runtime = runtime
 		}
 	}
-	if config.Enabled {
-		if _, managed := s.coAPIntegrationRuntime.(CoAPConfigRuntime); !managed {
-			if runtime, err := coapcontrol.New(coapcontrol.Config{BaseURL: config.FrontendURL, BearerToken: config.BearerToken}); err == nil {
-				s.coAPIntegrationRuntime = runtime
-			}
-		}
-	} else {
-		if _, managed := s.coAPIntegrationRuntime.(CoAPConfigRuntime); !managed {
-			s.coAPIntegrationRuntime = nil
+	s.coAP.Store(&settings)
+	if isManaged {
+		if err := managed.ApplyCoAPIntegration(r.Context(), config); err != nil {
+			http.Error(w, "could not apply CoAP integration", http.StatusBadGateway)
+			return
 		}
 	}
 	target := "/integrations?saved=coap"
@@ -300,8 +297,8 @@ func (s *Server) setCoAPIntegrationPageData(ctx context.Context, data *integrati
 		status, statusClass = "Active", "status-success"
 		frontendStatus, frontendClass, reason = "Unknown", "status-neutral", "Frontend health is unavailable."
 		var health domain.CoAPIntegrationStatus
-		if s.coAPIntegrationRuntime != nil {
-			health = s.coAPIntegrationRuntime.IntegrationStatus(ctx)
+		if runtime := s.coAPSettings().runtime; runtime != nil {
+			health = runtime.IntegrationStatus(ctx)
 		} else if runtime, err := coapcontrol.New(coapcontrol.Config{BaseURL: config.FrontendURL, BearerToken: config.BearerToken}); err == nil {
 			health = runtime.IntegrationStatus(ctx)
 		}

@@ -354,7 +354,7 @@ func TestCoAPIntegrationStatusProbesFrontendRuntime(t *testing.T) {
 		t.Fatalf("save CoAP integration: %v", err)
 	}
 	server := testServerWithTemplates(t, store)
-	server.coAPIntegrationRuntime = recordingCoAPIntegrationRuntime{status: domain.CoAPIntegrationStatus{State: domain.CoAPIntegrationHealthy, Reason: "Frontend is responding.", ActiveAssociations: 3, UpdatedAt: "2026-07-15T12:00:00Z"}}
+	server.coAP.Store(&coAPSettings{runtime: recordingCoAPIntegrationRuntime{status: domain.CoAPIntegrationStatus{State: domain.CoAPIntegrationHealthy, Reason: "Frontend is responding.", ActiveAssociations: 3, UpdatedAt: "2026-07-15T12:00:00Z"}}})
 	req := httptest.NewRequest(http.MethodGet, "/integrations/coap/status", nil).WithContext(context.WithValue(ctx, userContextKey, admin))
 	res := httptest.NewRecorder()
 	server.coAPIntegrationStatus(res, req)

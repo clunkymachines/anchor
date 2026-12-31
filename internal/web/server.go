@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"anchor/internal/coapapi"
@@ -61,10 +62,23 @@ type Server struct {
 	cveScanWorker          CVEScanWorker
 	releaseStorageDir      string
 	fotaDownloadBaseURL    string
-	coAPInternalToken      string
-	coAPIntegrationEnabled bool
-	coAPIntegrationRuntime CoAPIntegrationRuntime
+	coAP                   atomic.Pointer[coAPSettings]
 	coAPInvalidator        CoAPCredentialInvalidator
+}
+
+// coAPSettings is replaced as a whole when an administrator saves the
+// integration, so requests never see a mix of old and new values.
+type coAPSettings struct {
+	token   string
+	enabled bool
+	runtime CoAPIntegrationRuntime
+}
+
+func (s *Server) coAPSettings() coAPSettings {
+	if settings := s.coAP.Load(); settings != nil {
+		return *settings
+	}
+	return coAPSettings{}
 }
 
 // ServerConfig supplies the optional integrations and storage settings used by
@@ -628,8 +642,6 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 		cveScanWorker:          config.CVEScanWorker,
 		releaseStorageDir:      config.ReleaseStorageDir,
 		fotaDownloadBaseURL:    strings.TrimRight(strings.TrimSpace(config.FOTADownloadBaseURL), "/"),
-		coAPInternalToken:      config.CoAPInternalToken,
-		coAPIntegrationEnabled: config.CoAPIntegrationEnabled,
 		coAPInvalidator:        config.CoAPInvalidator,
 	}
 	if server.taskPublisher == nil && server.mqttIntegrationRuntime != nil {
@@ -638,22 +650,21 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 	if config.CoAPTaskPublisher != nil && server.taskPublisher != nil {
 		server.taskPublisher = taskdispatch.New(store, server.taskPublisher, config.CoAPTaskPublisher)
 	}
+	coAP := coAPSettings{token: config.CoAPInternalToken, enabled: config.CoAPIntegrationEnabled, runtime: config.CoAPIntegrationRuntime}
 	if saved, err := store.CoAPIntegration(context.Background()); err == nil {
-		if server.coAPInternalToken == "" {
-			server.coAPInternalToken = saved.BearerToken
+		if coAP.token == "" {
+			coAP.token = saved.BearerToken
 		}
-		if !config.CoAPIntegrationEnabled {
-			server.coAPIntegrationEnabled = saved.Enabled
+		if !coAP.enabled {
+			coAP.enabled = saved.Enabled
 		}
-		if config.CoAPIntegrationRuntime == nil && saved.Enabled {
+		if coAP.runtime == nil && saved.Enabled {
 			if runtime, err := coapcontrol.New(coapcontrol.Config{BaseURL: saved.FrontendURL, BearerToken: saved.BearerToken}); err == nil {
-				server.coAPIntegrationRuntime = runtime
+				coAP.runtime = runtime
 			}
 		}
 	}
-	if config.CoAPIntegrationRuntime != nil {
-		server.coAPIntegrationRuntime = config.CoAPIntegrationRuntime
-	}
+	server.coAP.Store(&coAP)
 	if server.releaseStorageDir == "" {
 		server.releaseStorageDir = defaultReleaseDir
 	}
@@ -4070,7 +4081,7 @@ func (s *Server) loadDeviceDetailPageData(ctx context.Context, shell shellPageDa
 			Association: "Unknown",
 			CID:         "Unknown",
 		}
-		if runtime, ok := s.coAPIntegrationRuntime.(CoAPAssociationRuntime); ok {
+		if runtime, ok := s.coAPSettings().runtime.(CoAPAssociationRuntime); ok {
 			if association, associationErr := runtime.Association(ctx, deviceID); associationErr == nil {
 				data.CoAPCredential.Association = "Inactive"
 				if association.Connected {

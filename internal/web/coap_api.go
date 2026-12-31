@@ -22,7 +22,8 @@ const coapInternalBodyLimit = 96 << 10
 
 func (s *Server) requireCoAPInternalAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.coAPIntegrationEnabled || s.coAPInternalToken == "" {
+		settings := s.coAPSettings()
+		if !settings.enabled || settings.token == "" {
 			writeAPIError(w, http.StatusServiceUnavailable, "coap_disabled", "CoAP integration is disabled.")
 			return
 		}
@@ -32,7 +33,7 @@ func (s *Server) requireCoAPInternalAuth(next http.Handler) http.Handler {
 			return
 		}
 		value := strings.TrimPrefix(header, "Bearer ")
-		if !constantTimeTokenEqual(value, s.coAPInternalToken) {
+		if !constantTimeTokenEqual(value, settings.token) {
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "Unauthorized.")
 			return
 		}
