@@ -64,6 +64,7 @@ type Server struct {
 	fotaDownloadBaseURL    string
 	coAP                   atomic.Pointer[coAPSettings]
 	coAPInvalidator        CoAPCredentialInvalidator
+	loginAttempts          loginLimiter
 	logger                 *slog.Logger // Defaults to slog.Default.
 }
 
@@ -820,16 +821,28 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 	email := r.FormValue("email")
 	password := r.FormValue("password")
 
-	user, err := s.store.FindUserByEmail(r.Context(), email)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
-		if err := s.render(w, http.StatusOK, loginPageData{
-			Error: "Invalid email or password.",
-			Email: email,
-		}, "login.html"); err != nil {
-			http.Error(w, "template error", http.StatusInternalServerError)
-		}
+	account, address := loginAccountKey(email), loginAddressKey(r)
+	if wait := s.loginAttempts.attempt(account, address); wait > 0 {
+		seconds := int((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		s.renderLoginError(w, http.StatusTooManyRequests, email, fmt.Sprintf("Too many sign-in attempts. Try again in %d seconds.", seconds))
 		return
 	}
+
+	user, err := s.store.FindUserByEmail(r.Context(), email)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		http.Error(w, "user query error", http.StatusInternalServerError)
+		return
+	}
+	passwordHash := user.PasswordHash
+	if err != nil {
+		passwordHash = unknownAccountPasswordHash
+	}
+	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) != nil || err != nil {
+		s.renderLoginError(w, http.StatusOK, email, "Invalid email or password.")
+		return
+	}
+	s.loginAttempts.succeeded(account, address)
 
 	token, err := randomToken()
 	if err != nil {
@@ -849,6 +862,12 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, sessionCookie(token, expiresAt))
 	http.Redirect(w, r, "/devices", http.StatusSeeOther)
+}
+
+func (s *Server) renderLoginError(w http.ResponseWriter, status int, email, message string) {
+	if err := s.render(w, status, loginPageData{Error: message, Email: email}, "login.html"); err != nil {
+		http.Error(w, "template error", http.StatusInternalServerError)
+	}
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -3745,7 +3764,7 @@ func (s *Server) mqttAuth(w http.ResponseWriter, r *http.Request) {
 		mqttUnauthorized(w)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(credential.PasswordHash), []byte(req.Password)) != nil {
+	if !mqttPasswordMatches(r.Context(), mqttPasswordChecks, credential.PasswordHash, req.Password) {
 		mqttUnauthorized(w)
 		return
 	}
