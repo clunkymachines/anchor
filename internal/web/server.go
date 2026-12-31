@@ -10,6 +10,7 @@ import (
 	"html"
 	"html/template"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -669,6 +670,8 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 		go server.runTaskScheduler(context.Background(), time.Minute)
 	}
 
+	server.warnReservedMQTTUsername(context.Background(), slog.Default())
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /logo.png", server.logo)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticassets.Files))))
@@ -1253,6 +1256,10 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 		password := r.FormValue("mqtt_password")
 		if username == "" || password == "" {
 			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, "MQTT username and password are required for this model.")
+			return
+		}
+		if s.mqttUsernameReserved(username) {
+			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, "This MQTT username is reserved.")
 			return
 		}
 		passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -3694,7 +3701,12 @@ func (s *Server) mqttAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.internalMQTTClientAuthenticated(req.Username, req.Password) {
+	// The internal name never falls through to device credentials.
+	if s.mqttUsernameReserved(req.Username) {
+		if !s.internalMQTTClientAuthenticated(req.Username, req.Password) {
+			mqttUnauthorized(w)
+			return
+		}
 		mqttAuthorized(w)
 		return
 	}
@@ -3729,7 +3741,11 @@ func (s *Server) mqttACL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.internalMQTTClientConfiguredFor(req.Username) {
+	if s.mqttUsernameReserved(req.Username) {
+		if !s.internalMQTTClientEnabled() {
+			mqttUnauthorized(w)
+			return
+		}
 		for _, action := range actions {
 			if !s.internalMQTTClientTopicAllowed(action, req.Topic) {
 				mqttUnauthorized(w)

@@ -229,6 +229,8 @@ The internal client is allowed to:
 
 The internal client is not allowed to publish device data or become a superuser.
 
+The internal username is reserved, even while the integration is inactive. A device cannot be given that username, and Anchor refuses a device that already has it: a warning in the startup log names the device. Anchor also refuses an internal username that a device already uses.
+
 ## Mosquitto Setup
 
 Anchor is intended to work with Mosquitto plus the `mosquitto-go-auth` HTTP backend.

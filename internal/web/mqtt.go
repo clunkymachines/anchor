@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"anchor/internal/db"
 	"anchor/internal/domain"
 )
 
@@ -130,9 +133,38 @@ func (s *Server) internalMQTTClientAuthenticated(username string, password strin
 	return subtle.ConstantTimeCompare([]byte(password), []byte(configuredPassword)) == 1
 }
 
-func (s *Server) internalMQTTClientConfiguredFor(username string) bool {
-	configuredUsername, _, enabled := s.internalMQTTClientCredentials()
-	return enabled && configuredUsername != "" && username == configuredUsername
+func (s *Server) internalMQTTClientEnabled() bool {
+	_, _, enabled := s.internalMQTTClientCredentials()
+	return enabled
+}
+
+// mqttUsernameReserved reports whether username belongs to Anchor's own broker
+// client. The name stays reserved while the integration is inactive, and the
+// default name is reserved until an administrator chooses another one.
+func (s *Server) mqttUsernameReserved(username string) bool {
+	return username == s.reservedMQTTUsername()
+}
+
+func (s *Server) reservedMQTTUsername() string {
+	if username, _, _ := s.internalMQTTClientCredentials(); username != "" {
+		return username
+	}
+	return defaultMQTTIntegrationConfig().Username
+}
+
+// warnReservedMQTTUsername reports a device that holds the reserved name. The
+// broker refuses it until its username is changed.
+func (s *Server) warnReservedMQTTUsername(ctx context.Context, logger *slog.Logger) {
+	username := s.reservedMQTTUsername()
+	credential, err := s.store.FindMQTTCredentialByUsername(ctx, username)
+	if errors.Is(err, db.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		logger.Error("check reserved MQTT username", "err", err)
+		return
+	}
+	logger.Warn("device uses the MQTT username reserved for Anchor and is refused by the broker; give it another username", "device_id", credential.DeviceID, "username", username)
 }
 
 func (s *Server) internalMQTTClientCredentials() (string, string, bool) {

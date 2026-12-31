@@ -226,6 +226,10 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 			result.Error = &apiErrorBody{Code: "mqtt_password_required", Message: "mqtt_password is required."}
 			return result
 		}
+		if s.mqttUsernameReserved(req.MQTTUsername) {
+			result.Error = &apiErrorBody{Code: "mqtt_username_reserved", Message: "mqtt_username is reserved."}
+			return result
+		}
 		if req.CoAP != nil {
 			result.Error = &apiErrorBody{Code: "coap_credential_incompatible", Message: "coap is not valid for an MQTT model."}
 			return result

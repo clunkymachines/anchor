@@ -106,6 +106,17 @@ func (s *Server) mqttIntegrationPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An unchanged name stays editable: the broker already refuses the device.
+	if config.Username != existing.Username {
+		if _, err := s.store.FindMQTTCredentialByUsername(r.Context(), config.Username); err == nil {
+			s.renderIntegrations(w, s.integrationsPageDataFor(shell, config, "This username is already used by a device.", ""))
+			return
+		} else if !errors.Is(err, db.ErrNotFound) {
+			http.Error(w, "mqtt credential query error", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	if err := s.store.SaveMQTTIntegration(r.Context(), config); err != nil {
 		http.Error(w, "integration save error", http.StatusInternalServerError)
 		return

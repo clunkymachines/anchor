@@ -76,6 +76,9 @@ fields are accepted:
 | `mqtt` | `device_model_id`, `mqtt_username`, `mqtt_password` | `software_versions`, `tags`, `is_gateway` | `coap` |
 | `coap` | `device_model_id`, `coap.psk` | `coap.psk_identity`, `coap.enabled`, `software_versions`, `tags`, `is_gateway` | MQTT fields |
 
+The username of Anchor's own MQTT client is reserved: using it as
+`mqtt_username` is refused with `mqtt_username_reserved`.
+
 `coap.psk` must be unpadded Base64URL representing 16 to 64 bytes. An omitted
 CoAP identity defaults to the device ID, and `enabled` defaults to `true`.
 
