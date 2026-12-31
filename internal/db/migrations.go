@@ -77,6 +77,8 @@ func (s *Store) migrationsForDialect() ([]migration, error) {
 		},
 		{id: 2, statements: migration2},
 		{id: 3, statements: migration3},
+		// Sessions used to hold their token in clear; only hashes are stored now.
+		{id: 4, statements: []string{`DELETE FROM sessions;`}},
 	}, nil
 }
 

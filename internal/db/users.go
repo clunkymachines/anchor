@@ -149,8 +149,8 @@ func (s *Store) UpdateUserProfile(ctx context.Context, userID int64, name string
 }
 
 // UpdateUserPassword changes the password and revokes every session except the
-// one identified by keepSessionID. Both changes happen atomically.
-func (s *Store) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string, keepSessionID string) error {
+// one that uses keepToken. Both changes happen atomically.
+func (s *Store) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string, keepToken string) error {
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ func (s *Store) UpdateUserPassword(ctx context.Context, userID int64, passwordHa
 	updateQuery := `UPDATE app_users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	updateArgs := []any{passwordHash, userID}
 	deleteQuery := `DELETE FROM sessions WHERE user_id = ? AND id <> ?`
-	deleteArgs := []any{userID, keepSessionID}
+	deleteArgs := []any{userID, sessionTokenHash(keepToken)}
 	if s.dialect == DialectPostgres || s.dialect == DialectPostgreSQL {
 		updateQuery = `UPDATE app_users SET password_hash = $1, updated_at = NOW() WHERE id = $2`
 		deleteQuery = `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`

@@ -517,7 +517,7 @@ type ReleaseCVEWaiver struct {
 }
 
 type Session struct {
-	// ID is the opaque session token.
+	// ID is the opaque session token held by the browser. Only its hash is stored.
 	ID string
 	// UserID links the session to a user.
 	UserID int64

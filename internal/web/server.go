@@ -860,7 +860,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, sessionCookie(token, expiresAt))
+	http.SetCookie(w, sessionCookie(r, token, expiresAt))
 	http.Redirect(w, r, "/devices", http.StatusSeeOther)
 }
 
@@ -875,7 +875,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.DeleteSession(r.Context(), cookie.Value)
 	}
 
-	http.SetCookie(w, expiredSessionCookie())
+	http.SetCookie(w, expiredSessionCookie(r))
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -3422,7 +3422,7 @@ func (s *Server) invitationSignupPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, sessionCookie(sessionID, expiresAt))
+	http.SetCookie(w, sessionCookie(r, sessionID, expiresAt))
 	http.Redirect(w, r, "/organisations?organisation_id="+strconv.FormatInt(acceptance.OrganisationID, 10), http.StatusSeeOther)
 }
 
@@ -5110,7 +5110,7 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 
 		user, err := s.store.UserBySession(r.Context(), cookie.Value, time.Now())
 		if errors.Is(err, db.ErrNotFound) {
-			http.SetCookie(w, expiredSessionCookie())
+			http.SetCookie(w, expiredSessionCookie(r))
 			redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
@@ -5143,7 +5143,7 @@ func (s *Server) userFromRequest(r *http.Request) (domain.User, bool) {
 	return user, err == nil
 }
 
-func sessionCookie(token string, expiresAt time.Time) *http.Cookie {
+func sessionCookie(r *http.Request, token string, expiresAt time.Time) *http.Cookie {
 	return &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
@@ -5151,19 +5151,31 @@ func sessionCookie(token string, expiresAt time.Time) *http.Cookie {
 		Expires:  expiresAt,
 		MaxAge:   int(time.Until(expiresAt).Seconds()),
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	}
 }
 
-func expiredSessionCookie() *http.Cookie {
+func expiredSessionCookie(r *http.Request) *http.Cookie {
 	return &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	}
+}
+
+// requestIsHTTPS reports whether the browser reached Anchor over HTTPS, directly
+// or through a reverse proxy. Plain HTTP on a local network stays supported.
+func requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
 }
 
 func randomToken() (string, error) {
