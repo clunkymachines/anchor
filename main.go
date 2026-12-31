@@ -56,24 +56,31 @@ func main() {
 		}
 	}
 
-	server := &http.Server{
-		Addr: envOrDefault("ANCHOR_HTTP_ADDR", defaultHTTPAddr),
-		Handler: web.NewServer(store, web.ServerConfig{
-			FOTADownloadBaseURL:    os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"),
-			CVEScanWorkerEnabled:   true,
-			CVEScannerPath:         os.Getenv("ANCHOR_GRYPE_PATH"),
-			MQTTIntegrationRuntime: mqttManager,
-			CoAPTaskPublisher:      coapManager,
-			CoAPIntegrationRuntime: coapManager,
-			CoAPInvalidator:        coapManager,
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	server := newHTTPServer(envOrDefault("ANCHOR_HTTP_ADDR", defaultHTTPAddr), web.NewServer(store, web.ServerConfig{
+		FOTADownloadBaseURL:    os.Getenv("ANCHOR_FOTA_DOWNLOAD_BASE_URL"),
+		CVEScanWorkerEnabled:   true,
+		CVEScannerPath:         os.Getenv("ANCHOR_GRYPE_PATH"),
+		MQTTIntegrationRuntime: mqttManager,
+		CoAPTaskPublisher:      coapManager,
+		CoAPIntegrationRuntime: coapManager,
+		CoAPInvalidator:        coapManager,
+	}))
 
 	slog.Info("app started", "addr", server.Addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server stopped unexpectedly", "err", err)
 		os.Exit(1)
+	}
+}
+
+// newHTTPServer closes idle connections. It sets no global read or write timeout
+// because those would cut event streams, firmware downloads and large uploads.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 }
 

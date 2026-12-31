@@ -182,6 +182,14 @@ MQTT connection settings are stored in Anchor and managed from **Integrations**,
 
 SQLite is the tested database path. A PostgreSQL schema and PostgreSQL-specific queries are implemented, but there is currently no automated PostgreSQL integration suite. Treat PostgreSQL support as experimental.
 
+### Behind a reverse proxy
+
+Serve Anchor over HTTPS through a reverse proxy when it is reachable from outside a trusted network. The proxy must:
+
+- keep the original `Host` header: Anchor refuses form submissions whose `Origin` does not match it;
+- set `X-Forwarded-Proto: https`, so the session cookie is marked `Secure`;
+- append the client address to `X-Forwarded-For`. Anchor reads its last entry, only from a proxy on a loopback or private address, to slow down password guessing per client. Without it, all users share one limit.
+
 ## MQTT Connection Status
 
 The **Integrations** page reports the internal MQTT client's live broker state:

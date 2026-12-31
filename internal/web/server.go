@@ -760,11 +760,11 @@ func NewServer(store *db.Store, configs ...ServerConfig) http.Handler {
 	mux.Handle("POST /internal/coap/v1/devices/{deviceID}/tasks/{taskID}/operations", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPOperation)))
 	mux.Handle("PUT /internal/coap/v1/devices/{deviceID}/tasks/{taskID}/status", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPTaskStatus)))
 	mux.Handle("GET /internal/coap/v1/devices/{deviceID}/tasks/pending", server.requireCoAPInternalAuth(http.HandlerFunc(server.coAPPendingTask)))
-	mux.HandleFunc("POST /mqtt/auth", server.mqttAuth)
-	mux.HandleFunc("POST /mqtt/superuser", server.mqttSuperuser)
-	mux.HandleFunc("POST /mqtt/acl", server.mqttACL)
+	mux.Handle("POST /mqtt/auth", limitMQTTCallbackBody(server.mqttAuth))
+	mux.Handle("POST /mqtt/superuser", limitMQTTCallbackBody(server.mqttSuperuser))
+	mux.Handle("POST /mqtt/acl", limitMQTTCallbackBody(server.mqttACL))
 
-	return mux
+	return protectHTTP(mux)
 }
 
 func parseTemplates() *template.Template {
