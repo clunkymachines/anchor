@@ -1,11 +1,10 @@
 anchor
 /build/
 /dist/
+/cmd/fleet-sim/fleet-sim
 
 # Local project specifications.
-/specs/DESIGN.md
-/specs/ORGANISATIONS.md
-/specs/STYLE.md
+/specs/
 
 # Local SQLite database and runtime sidecar files.
 anchor.db
