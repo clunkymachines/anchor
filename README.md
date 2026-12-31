@@ -64,6 +64,8 @@ make build
 
 Anchor prints that version as soon as it starts. Untagged builds include the commit and a `-dirty` suffix when the working tree has changes.
 
+Before a release, validate the product from end to end with `make e2e`; see [e2e/SCENARIOS.md](e2e/SCENARIOS.md).
+
 To publish a GitHub release, create and push a semantic-version tag:
 
 ```sh

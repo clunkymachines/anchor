@@ -2,6 +2,7 @@ anchor
 /build/
 /dist/
 /cmd/fleet-sim/fleet-sim
+/e2e/node_modules/
 
 # Local project specifications.
 /specs/

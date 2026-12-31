@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 VERSION_LDFLAGS = -X anchor/internal/buildinfo.Version=$(VERSION)
 
-.PHONY: build run test version
+.PHONY: build run test version e2e e2e-explore
 
 build:
 	mkdir -p build
@@ -14,6 +14,18 @@ run:
 
 test:
 	go test ./...
+
+# End-to-end tests, see e2e/SCENARIOS.md. Example: make e2e E2E_ARGS='-g COAP-1'
+e2e: e2e/node_modules
+	cd e2e && npx playwright test $(E2E_ARGS)
+
+# A private Anchor with sample devices, to explore by hand.
+e2e-explore: e2e/node_modules
+	node e2e/support/explore.js
+
+e2e/node_modules: e2e/package-lock.json
+	cd e2e && npm ci --no-audit --no-fund
+	touch e2e/node_modules
 
 version:
 	@echo $(VERSION)

@@ -1,0 +1,22 @@
+SPDXVersion: SPDX-2.3
+DataLicense: CC0-1.0
+SPDXID: SPDXRef-DOCUMENT
+DocumentName: mbedtls-vulnerable-fixture
+DocumentNamespace: https://anchor.local/spdx/mbedtls-vulnerable-fixture
+Creator: Tool: Anchor test fixture
+Created: 2026-06-29T00:00:00Z
+
+##### Package: intentionally vulnerable mbed TLS fixture
+
+PackageName: mbedtls
+SPDXID: SPDXRef-Package-mbedtls
+PackageVersion: 2.16.0
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: false
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: Apache-2.0
+PackageCopyrightText: NOASSERTION
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:arm:mbed_tls:2.16.0:*:*:*:*:*:*:*
+ExternalRef: PACKAGE-MANAGER purl pkg:generic/mbedtls@2.16.0
+
+Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-mbedtls

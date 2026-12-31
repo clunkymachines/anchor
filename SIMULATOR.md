@@ -64,6 +64,24 @@ Use `go run ./cmd/fleet-sim -help` for the complete flag reference. Every flag a
 
 Start with a small fleet and confirm device connectivity and telemetry in Anchor before increasing `-fleet-size`. The default is 1,000 devices and the maximum is 2,000, but broker, database, and host limits still apply.
 
+## Firmware Versions After an Update
+
+Simulated devices download the firmware file of every FOTA task. When the file
+starts with this line, the device reports that version once the update succeeds:
+
+```text
+anchor-sim-firmware:2.0.0
+```
+
+For example, this creates a file for a release named `2.0.0`:
+
+```sh
+printf 'anchor-sim-firmware:2.0.0\n' > sim-2.0.0.bin
+```
+
+Any other file still installs, but the device keeps reporting its previous
+version. The installed version is lost when the simulator restarts.
+
 ## Run a Deterministic Rollout Demo
 
 Start Anchor with an absolute firmware download base URL so simulated MQTT

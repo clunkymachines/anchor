@@ -1,0 +1,12 @@
+{
+  "name": "anchor-e2e",
+  "private": true,
+  "description": "End-to-end tests of Anchor, from the user's point of view",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report ../build/e2e/report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

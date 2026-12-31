@@ -1,0 +1,47 @@
+const { test, expect } = require("../support/test");
+const { unique, createModel, createAPIToken, openDevice } = require("../support/anchor");
+
+async function createDevice(page, request) {
+  const modelID = await createModel(page, { name: unique("live-model"), protocol: "api" });
+  const headers = { Authorization: `Bearer ${await createAPIToken(page, unique("live-token"))}` };
+  const id = unique("live");
+  await request.put(`/api/v1/devices/${id}`, { headers, data: { device_model_id: modelID } });
+  return { id, checkIn: async (data) => (await request.post(`/api/v1/devices/${id}/check-in`, { headers, data })).json() };
+}
+
+const startTask = (stack, id) => stack.post(`/devices/${id}/tasks`, { organisation_id: "1", task_type: "read", read_paths: "battery", ttl_days: "7" });
+
+const taskStatus = (page, task) => page.locator("#device-tasks tbody tr", { has: page.locator(`td:first-child:text-is("${task.id}")`) }).locator(".status-pill");
+
+test("LIVE-1 an open page shows the last status when updates follow each other closely", async ({ page, stack, request }) => {
+  const { id, checkIn } = await createDevice(page, request);
+  const stale = [];
+  for (const gap of [0, 10, 20, 40, 80]) {
+    await startTask(stack, id);
+    const { task } = await checkIn({});
+    const listening = page.waitForResponse((response) => response.url().includes(`/devices/${id}/events`));
+    await openDevice(page, id);
+    await listening;
+    const status = taskStatus(page, task);
+    await expect(status).toHaveText("Pending");
+
+    await checkIn({ task_status: { task: task.id, status: "in_progress" } });
+    await page.waitForTimeout(gap);
+    await checkIn({ task_status: { task: task.id, status: "success" } });
+    await expect(status).toHaveText("Success", { timeout: 2_000 }).catch(async () => stale.push(`${gap} ms apart: still "${await status.innerText()}" after 2 s`));
+  }
+  expect(stale, "statuses that stay wrong until the page is reloaded").toEqual([]);
+});
+
+test("LIVE-2 a page catches up with a change made while it was loading", async ({ page, stack, request }) => {
+  const { id, checkIn } = await createDevice(page, request);
+  await startTask(stack, id);
+  const { task } = await checkIn({});
+  // The task ends once the page is rendered, just before it listens to updates.
+  await page.route(`**/devices/${id}/events?*`, async (route) => {
+    await checkIn({ task_status: { task: task.id, status: "success" } });
+    await route.continue();
+  });
+  await openDevice(page, id);
+  await expect(taskStatus(page, task), "the status without a reload").toHaveText("Success", { timeout: 3_000 });
+});

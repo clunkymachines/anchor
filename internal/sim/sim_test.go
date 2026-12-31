@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,11 +220,56 @@ func TestFOTATaskValidatesHTTPStatus(t *testing.T) {
 		metrics: &Metrics{},
 	}
 	task := taskEnvelope{Task: 1, Type: "fota", Parameters: map[string]any{"url": server.URL}}
-	if err := device.handleFOTATask(context.Background(), task); err != nil {
+	if _, err := device.handleFOTATask(context.Background(), task); err != nil {
 		t.Fatalf("expected successful fota validation: %v", err)
 	}
 	status = http.StatusNotFound
-	if err := device.handleFOTATask(context.Background(), task); err == nil {
+	if _, err := device.handleFOTATask(context.Background(), task); err == nil {
 		t.Fatal("expected failing HTTP status to fail FOTA validation")
+	}
+}
+
+func TestFOTATaskFailsOnTruncatedDownload(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		_, _ = w.Write([]byte(FirmwareImagePrefix + "2.0.0\n"))
+	}))
+	defer server.Close()
+
+	device := &deviceRuntime{cfg: NormalizeConfig(Config{}), metrics: &Metrics{}}
+	task := taskEnvelope{Task: 1, Type: "fota", Parameters: map[string]any{"url": server.URL}}
+	if version, err := device.handleFOTATask(context.Background(), task); err == nil {
+		t.Fatalf("expected a truncated download to fail, got version %q", version)
+	}
+}
+
+func TestFirmwareImageVersion(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct{ image, want string }{
+		"versioned image": {FirmwareImagePrefix + "2.0.0\n\x00\x01\x02", "2.0.0"},
+		"header only":     {FirmwareImagePrefix + " 2.0.1 ", "2.0.1"},
+		"other file":      {"\x7fELF firmware", ""},
+		"empty file":      {"", ""},
+	} {
+		got, err := FirmwareImageVersion(strings.NewReader(test.image))
+		if err != nil || got != test.want {
+			t.Errorf("%s: version=%q err=%v, want %q", name, got, err, test.want)
+		}
+	}
+}
+
+func TestTelemetryReportsInstalledFirmware(t *testing.T) {
+	t.Parallel()
+
+	device := &deviceRuntime{def: DeviceDefinition{ID: "sim-1", Firmware: "1.0.0"}, state: defaultWritableState(), started: time.Now()}
+	if got := device.telemetryPayload()["firmware"]; got != "1.0.0" {
+		t.Fatalf("firmware before update=%v", got)
+	}
+	device.setFirmwareVersion("2.0.0")
+	if got := device.telemetryPayload()["firmware"]; got != "2.0.0" {
+		t.Fatalf("firmware after update=%v", got)
 	}
 }

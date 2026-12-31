@@ -58,6 +58,13 @@ const (
 	defaultConnectConcurrency = 25
 )
 
+// FirmwareImagePrefix starts a firmware file that a simulated device can
+// "boot". The rest of the first line is the version the device reports after a
+// successful update. Any other file installs without changing the version.
+const FirmwareImagePrefix = "anchor-sim-firmware:"
+
+const maxFirmwareImageHeader = 256
+
 const (
 	demoFOTAOutcomeSuccess  = "success"
 	demoFOTAOutcomeFailure  = "failure"
@@ -154,15 +161,17 @@ type Runtime struct {
 }
 
 type deviceRuntime struct {
-	def        DeviceDefinition
-	cfg        Config
-	manager    *autopaho.ConnectionManager
-	stateMu    sync.Mutex
-	state      map[string]any
-	started    time.Time
-	sequence   uint64
-	fleetIndex int
-	metrics    *Metrics
+	def     DeviceDefinition
+	cfg     Config
+	manager *autopaho.ConnectionManager
+	stateMu sync.Mutex
+	state   map[string]any
+	// installedFirmware replaces def.Firmware after a successful update.
+	installedFirmware string
+	started           time.Time
+	sequence          uint64
+	fleetIndex        int
+	metrics           *Metrics
 }
 
 type taskEnvelope struct {
@@ -289,6 +298,25 @@ func GenerateFleet(cfg Config) []DeviceDefinition {
 		})
 	}
 	return devices
+}
+
+// FirmwareImageVersion reads a downloaded firmware file to its end and returns
+// the version from its first line, or an empty string when the file does not
+// start with FirmwareImagePrefix.
+func FirmwareImageVersion(image io.Reader) (string, error) {
+	header, err := io.ReadAll(io.LimitReader(image, maxFirmwareImageHeader))
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(io.Discard, image); err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(string(header), "\n")
+	version, ok := strings.CutPrefix(line, FirmwareImagePrefix)
+	if !ok {
+		return "", nil
+	}
+	return strings.TrimSpace(version), nil
 }
 
 // DeterministicPassword derives a stable per-device password using HMAC-SHA256.
@@ -569,7 +597,7 @@ func (d *deviceRuntime) telemetryPayload() map[string]any {
 	sequence := atomic.AddUint64(&d.sequence, 1)
 	rnd := rand.New(rand.NewSource(int64(stableHash(d.def.ID)) + int64(sequence)))
 	payload := map[string]any{
-		"firmware":       d.def.Firmware,
+		"firmware":       d.firmwareVersion(),
 		"battery":        map[string]any{"percent": 40 + rnd.Intn(60)},
 		"signal":         map[string]any{"rssi": -95 + rnd.Intn(45)},
 		"uptime_seconds": int64(time.Since(d.started).Seconds()),
@@ -617,13 +645,14 @@ func (d *deviceRuntime) handleTask(ctx context.Context, payload []byte) {
 	}
 	_ = d.publishTaskStatus(ctx, task.Task, "in_progress", taskProgressMessage(task.Type))
 	var err error
+	var installedFirmware string
 	switch task.Type {
 	case domain.TaskTypeRead:
 		err = d.handleReadTask(ctx, task)
 	case domain.TaskTypeWrite:
 		err = d.handleWriteTask(ctx, task)
 	case domain.TaskTypeFOTA:
-		err = d.handleFOTATask(ctx, task)
+		installedFirmware, err = d.handleFOTATask(ctx, task)
 	default:
 		err = fmt.Errorf("unsupported task type %q", task.Type)
 	}
@@ -644,13 +673,32 @@ func (d *deviceRuntime) handleTask(ctx context.Context, payload []byte) {
 		case demoFOTAOutcomeRollback:
 			d.metrics.TaskFailures.Add(1)
 			d.metrics.TaskRollbacks.Add(1)
-			message := fmt.Sprintf("Installation failed. Automatic rollback completed to %s.", d.def.Firmware)
+			message := fmt.Sprintf("Installation failed. Automatic rollback completed to %s.", d.firmwareVersion())
 			_ = d.publishTaskStatus(ctx, task.Task, "failure", message)
 			return
 		}
 	}
 	d.metrics.TaskSuccesses.Add(1)
 	_ = d.publishTaskStatus(ctx, task.Task, "success", "")
+	if installedFirmware != "" {
+		d.setFirmwareVersion(installedFirmware)
+		d.publishTelemetry(ctx, d.telemetryPayload())
+	}
+}
+
+func (d *deviceRuntime) firmwareVersion() string {
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	if d.installedFirmware != "" {
+		return d.installedFirmware
+	}
+	return d.def.Firmware
+}
+
+func (d *deviceRuntime) setFirmwareVersion(version string) {
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	d.installedFirmware = version
 }
 
 func taskProgressMessage(taskType string) string {
@@ -758,26 +806,31 @@ func stringMap(value any) (map[string]any, bool) {
 	return out, true
 }
 
-func (d *deviceRuntime) handleFOTATask(ctx context.Context, task taskEnvelope) error {
+// handleFOTATask downloads the firmware and returns the version it carries, or
+// an empty string when the file has none.
+func (d *deviceRuntime) handleFOTATask(ctx context.Context, task taskEnvelope) (string, error) {
 	rawURL, _ := task.Parameters["url"].(string)
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
-		return errors.New("fota url is required")
+		return "", errors.New("fota url is required")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := d.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("fota download returned status %d", resp.StatusCode)
+		return "", fmt.Errorf("fota download returned status %d", resp.StatusCode)
 	}
-	return nil
+	version, err := FirmwareImageVersion(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("fota download failed: %w", err)
+	}
+	return version, nil
 }
 
 func (d *deviceRuntime) publishTaskStatus(ctx context.Context, taskID int64, status string, message string) error {
