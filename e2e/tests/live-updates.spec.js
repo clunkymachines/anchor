@@ -1,5 +1,5 @@
 const { test, expect } = require("../support/test");
-const { unique, createModel, createAPIToken, openDevice } = require("../support/anchor");
+const { unique, createModel, createAPIToken, openDevice, twin } = require("../support/anchor");
 
 async function createDevice(page, request) {
   const modelID = await createModel(page, { name: unique("live-model"), protocol: "api" });
@@ -44,4 +44,39 @@ test("LIVE-2 a page catches up with a change made while it was loading", async (
   });
   await openDevice(page, id);
   await expect(taskStatus(page, task), "the status without a reload").toHaveText("Success", { timeout: 3_000 });
+});
+
+test("LIVE-3 an open page shows the last value when messages follow each other closely", async ({ page, request }) => {
+  const { id, checkIn } = await createDevice(page, request);
+  const listening = page.waitForResponse((response) => response.url().includes(`/devices/${id}/events`));
+  await openDevice(page, id);
+  await listening;
+
+  const stale = [];
+  let value = 0;
+  for (const gap of [0, 10, 20, 40, 80]) {
+    await checkIn({ data: { counter: ++value } });
+    await page.waitForTimeout(gap);
+    await checkIn({ data: { counter: ++value } });
+    await expect(twin(page, "counter")).toHaveText(String(value), { timeout: 2_000 }).catch(async () => stale.push(`${gap} ms apart: still ${await twin(page, "counter").innerText()} instead of ${value} after 2 s`));
+  }
+  expect(stale, "values that stay wrong until the next message").toEqual([]);
+});
+
+test("LIVE-4 an update leaves open what the operator is using", async ({ page, stack, request }) => {
+  const { id, checkIn } = await createDevice(page, request);
+  await openDevice(page, id);
+  await page.getByRole("tab", { name: "Recent events" }).click();
+  await page.locator("summary", { hasText: "Launch task" }).click();
+  const menu = page.getByRole("link", { name: "FOTA" });
+  await expect(menu).toBeVisible();
+
+  await startTask(stack, id);
+  await checkIn({ data: { note: "arrived while the menu was open" } });
+  await expect(page.locator("#device-tasks .status-pill")).toHaveText("Pending");
+  await expect(page.locator("#telemetry-events-panel")).toContainText("arrived while the menu was open");
+  await expect(menu, "the menu stays open").toBeVisible();
+  await expect(page.locator("#telemetry-events-panel"), "the tab stays selected").toBeVisible();
+  await menu.click();
+  await expect(page.getByRole("heading", { name: "Launch FOTA task" })).toBeVisible();
 });

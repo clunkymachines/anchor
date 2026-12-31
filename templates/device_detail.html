@@ -274,18 +274,23 @@
 				</main>
 {{template "app_page_end" .}}
 
+{{/* Refreshes replace the content and keep the element itself: htmx loses the
+     events it receives while it replaces the element that listens to them.
+     Without a settle delay, a second refresh cannot see the first one half done
+     and forget the selected tab. */}}
 {{define "device_tasks"}}
 <section id="device-tasks"
 	class="card form-card"
 	hx-get="/devices/{{.Device.ID}}/tasks?organisation_id={{.Device.OrganisationID}}"
 	hx-trigger="device-tasks-refresh from:body"
-	hx-swap="outerHTML">
+	hx-select="#device-tasks > *"
+	hx-swap="innerHTML settle:0ms">
 	<header class="card-header">
 		<div>
 			<h2 class="card-title">Tasks</h2>
 			<p class="card-subtitle">{{len .ActiveAndRecentTasks}} active and recent tasks</p>
 		</div>
-		<details class="action-menu task-launch-menu">
+		<details class="action-menu task-launch-menu" id="task-launch-menu" hx-preserve>
 			<summary class="button button-primary">
 				Launch task
 				<span class="action-menu-chevron" aria-hidden="true">{{template "icon_chevron_down" .}}</span>
@@ -349,7 +354,7 @@
 									action="/devices/{{$.Device.ID}}/tasks/{{.ID}}/cancel"
 									hx-post="/devices/{{$.Device.ID}}/tasks/{{.ID}}/cancel"
 									hx-target="#device-tasks"
-									hx-swap="outerHTML">
+									hx-swap="innerHTML settle:0ms">
 									<input type="hidden" name="organisation_id" value="{{$.Device.OrganisationID}}">
 									<button class="button button-secondary" type="submit" onclick="return confirm('Cancel task {{.ID}}?');">Cancel</button>
 								</form>
@@ -374,7 +379,8 @@
 	data-device-events-url="/devices/{{.Device.ID}}/events?organisation_id={{.Device.OrganisationID}}"
 	hx-get="/devices/{{.Device.ID}}/telemetry?organisation_id={{.Device.OrganisationID}}"
 	hx-trigger="device-telemetry-refresh from:body"
-	hx-swap="outerHTML">
+	hx-select="#device-telemetry > *"
+	hx-swap="innerHTML settle:0ms">
 	<section class="card data-table-card" data-tab-group>
 		<header class="card-header">
 			<div>

@@ -62,6 +62,8 @@ Each worker starts its own Anchor on free ports with a new database, so a run ne
 | CAMP-2 | A campaign targets a tag; canceling it stops what has not run |
 | LIVE-1 | An open page shows the last status when updates follow each other closely |
 | LIVE-2 | A page catches up with a change made while it was loading |
+| LIVE-3 | An open page shows the last value when messages follow each other closely |
+| LIVE-4 | An update leaves open the menu and the tab that the operator is using |
 | INV-1 | An operator filters, tags and deletes devices; task history is never erased |
 | INV-2 | A device ID already in use is refused |
 | REL-1 | A device is only offered the firmware of its model |
