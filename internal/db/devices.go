@@ -276,12 +276,39 @@ func deleteDeviceCredentialTx(ctx context.Context, tx txRunner, dialect Dialect,
 	return err
 }
 
+// ErrDeviceHasTasks reports that deleting a device would erase task history.
+var ErrDeviceHasTasks = errors.New("device has task history")
+
 func (s *Store) DeleteDevice(ctx context.Context, deviceID string, organisationID int64) error {
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// Lock the parent on Postgres so a concurrent task insert cannot race the
+	// history check. SQLite serializes writers through the write connection.
+	lookup := `SELECT id FROM devices WHERE id = ? AND organisation_id = ?`
+	if s.isPostgres() {
+		lookup = `SELECT id FROM devices WHERE id = $1 AND organisation_id = $2 FOR UPDATE`
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, lookup, deviceID, organisationID).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	historyQuery := `SELECT EXISTS (SELECT 1 FROM device_tasks WHERE device_id = ?)`
+	if s.isPostgres() {
+		historyQuery = `SELECT EXISTS (SELECT 1 FROM device_tasks WHERE device_id = $1)`
+	}
+	var hasTasks bool
+	if err := tx.QueryRowContext(ctx, historyQuery, deviceID).Scan(&hasTasks); err != nil {
+		return err
+	}
+	if hasTasks {
+		return ErrDeviceHasTasks
+	}
 	query := `DELETE FROM devices WHERE id = ? AND organisation_id = ?`
 	args := []any{deviceID, organisationID}
 	if s.dialect == DialectPostgres || s.dialect == DialectPostgreSQL {

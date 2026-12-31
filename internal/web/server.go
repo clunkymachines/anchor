@@ -1718,6 +1718,10 @@ func (s *Server) deviceDeletePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.DeleteDevice(r.Context(), deviceID, organisationID); err != nil {
+		if errors.Is(err, db.ErrDeviceHasTasks) {
+			http.Error(w, "Cannot delete this device because it has task history. Devices with tasks, including completed or canceled campaign tasks, are kept to preserve history.", http.StatusConflict)
+			return
+		}
 		http.Error(w, "device delete error", http.StatusInternalServerError)
 		return
 	}
