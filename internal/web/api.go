@@ -199,7 +199,7 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 		return result
 	}
 	if !created && existingOrganisationID != organisationID {
-		result.Error = &apiErrorBody{Code: "device_id_conflict", Message: "Device id already belongs to another organisation."}
+		result.Error = deviceIDConflictError()
 		return result
 	}
 
@@ -229,7 +229,10 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 			result.Error = &apiErrorBody{Code: "credential_error", Message: "Could not hash MQTT credential."}
 			return result
 		}
-		if err := s.store.SaveDeviceWithMQTTCredential(r.Context(), domain.DeviceWithMQTTCredential{Device: device, Credential: domain.DeviceMQTTCredential{DeviceID: req.ID, Username: req.MQTTUsername, PasswordHash: string(passwordHash), Enabled: true}}); err != nil {
+		if err := s.store.SaveDeviceWithMQTTCredential(r.Context(), domain.DeviceWithMQTTCredential{Device: device, Credential: domain.DeviceMQTTCredential{DeviceID: req.ID, Username: req.MQTTUsername, PasswordHash: string(passwordHash), Enabled: true}}); errors.Is(err, db.ErrConflict) {
+			result.Error = deviceIDConflictError()
+			return result
+		} else if err != nil {
 			result.Error = &apiErrorBody{Code: "device_upsert_error", Message: "Could not upsert device."}
 			return result
 		}
@@ -252,6 +255,10 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 			enabled = *req.CoAP.Enabled
 		}
 		coapCredential, err := s.store.SaveDeviceWithCoAPCredential(r.Context(), domain.DeviceWithCoAPCredential{Device: device, Credential: domain.CoAPCredential{DeviceID: req.ID, PSKIdentity: strings.TrimSpace(req.CoAP.PSKIdentity), PSK: psk, Enabled: enabled}})
+		if errors.Is(err, db.ErrConflict) {
+			result.Error = deviceIDConflictError()
+			return result
+		}
 		if err != nil {
 			result.Error = &apiErrorBody{Code: "coap_credential_error", Message: "Could not upsert CoAP credential."}
 			return result
@@ -274,7 +281,10 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 			return result
 		}
 		device.IsGateway = false
-		if err := s.store.SaveDevice(r.Context(), device); err != nil {
+		if err := s.store.SaveDevice(r.Context(), device); errors.Is(err, db.ErrConflict) {
+			result.Error = deviceIDConflictError()
+			return result
+		} else if err != nil {
 			result.Error = &apiErrorBody{Code: "device_upsert_error", Message: "Could not upsert device."}
 			return result
 		}
@@ -297,6 +307,10 @@ func (s *Server) apiUpsertOneDevice(r *http.Request, organisationID int64, req a
 		result.Updated = false
 	}
 	return result
+}
+
+func deviceIDConflictError() *apiErrorBody {
+	return &apiErrorBody{Code: "device_id_conflict", Message: "Device id already belongs to another organisation."}
 }
 
 func writeAPIError(w http.ResponseWriter, status int, code string, message string) {

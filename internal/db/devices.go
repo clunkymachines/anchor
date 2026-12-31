@@ -195,7 +195,23 @@ func (s *Store) DeviceDetail(ctx context.Context, deviceID string, organisationI
 	return detail, nil
 }
 
+// deviceWriter writes the devices row inside a save transaction. It returns
+// ErrConflict when the ID is taken by a device the caller must not touch.
+type deviceWriter func(ctx context.Context, tx txRunner, device domain.Device) error
+
+// SaveDeviceWithMQTTCredential creates a device or updates it within its own
+// organisation. It returns ErrConflict when another organisation owns the ID.
 func (s *Store) SaveDeviceWithMQTTCredential(ctx context.Context, cfg domain.DeviceWithMQTTCredential) error {
+	return s.saveDeviceWithMQTTCredential(ctx, cfg, s.upsertDevice)
+}
+
+// CreateDeviceWithMQTTCredential returns ErrConflict when the ID already exists
+// in any organisation.
+func (s *Store) CreateDeviceWithMQTTCredential(ctx context.Context, cfg domain.DeviceWithMQTTCredential) error {
+	return s.saveDeviceWithMQTTCredential(ctx, cfg, s.insertDevice)
+}
+
+func (s *Store) saveDeviceWithMQTTCredential(ctx context.Context, cfg domain.DeviceWithMQTTCredential, writeDevice deviceWriter) error {
 	var normalizedTags []string
 	var err error
 	if cfg.Device.Tags != nil {
@@ -210,7 +226,7 @@ func (s *Store) SaveDeviceWithMQTTCredential(ctx context.Context, cfg domain.Dev
 	}
 	defer tx.Rollback()
 
-	if err := s.upsertDevice(ctx, tx, cfg.Device); err != nil {
+	if err := writeDevice(ctx, tx, cfg.Device); err != nil {
 		return err
 	}
 	if err := s.upsertMQTTCredential(ctx, tx, cfg.Credential); err != nil {
@@ -232,7 +248,18 @@ func (s *Store) SaveDeviceWithMQTTCredential(ctx context.Context, cfg domain.Dev
 }
 
 // SaveDevice writes a credential-free device and removes transport credentials.
+// It returns ErrConflict when another organisation owns the ID.
 func (s *Store) SaveDevice(ctx context.Context, device domain.Device) error {
+	return s.saveDevice(ctx, device, s.upsertDevice)
+}
+
+// CreateDevice writes a credential-free device and returns ErrConflict when the
+// ID already exists in any organisation.
+func (s *Store) CreateDevice(ctx context.Context, device domain.Device) error {
+	return s.saveDevice(ctx, device, s.insertDevice)
+}
+
+func (s *Store) saveDevice(ctx context.Context, device domain.Device, writeDevice deviceWriter) error {
 	var normalizedTags []string
 	var err error
 	if device.Tags != nil {
@@ -246,7 +273,7 @@ func (s *Store) SaveDevice(ctx context.Context, device domain.Device) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := s.upsertDevice(ctx, tx, device); err != nil {
+	if err := writeDevice(ctx, tx, device); err != nil {
 		return err
 	}
 	if err := deleteDeviceCredentialTx(ctx, tx, s.dialect, "mqtt_credentials", device.ID); err != nil {
@@ -447,33 +474,41 @@ func (s *Store) DeviceExpectedProtocol(ctx context.Context, deviceID string, org
 	return protocol, err
 }
 
+// upsertDevice never moves a device between organisations: an ID owned by
+// another organisation is left untouched and reported as ErrConflict.
 func (s *Store) upsertDevice(ctx context.Context, tx txRunner, device domain.Device) error {
-	switch s.dialect {
-	case DialectSQLite:
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO devices (id, organisation_id, device_model_id, software_versions, is_gateway) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(id) DO UPDATE SET organisation_id = excluded.organisation_id, device_model_id = excluded.device_model_id, software_versions = excluded.software_versions, is_gateway = excluded.is_gateway, updated_at = CURRENT_TIMESTAMP`,
-			device.ID,
-			device.OrganisationID,
-			device.DeviceModelID,
-			softwareVersionsValue(device.SoftwareVersions),
-			device.IsGateway,
-		)
-		return err
-	case DialectPostgres, DialectPostgreSQL:
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO devices (id, organisation_id, device_model_id, software_versions, is_gateway) VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT(id) DO UPDATE SET organisation_id = excluded.organisation_id, device_model_id = excluded.device_model_id, software_versions = excluded.software_versions, is_gateway = excluded.is_gateway, updated_at = NOW()`,
-			device.ID,
-			device.OrganisationID,
-			device.DeviceModelID,
-			softwareVersionsValue(device.SoftwareVersions),
-			device.IsGateway,
-		)
-		return err
-	default:
-		return fmt.Errorf("unsupported db dialect %q", s.dialect)
+	return s.writeDevice(ctx, tx, device, `
+		ON CONFLICT(id) DO UPDATE SET device_model_id = excluded.device_model_id, software_versions = excluded.software_versions, is_gateway = excluded.is_gateway, updated_at = CURRENT_TIMESTAMP
+		WHERE devices.organisation_id = excluded.organisation_id`)
+}
+
+func (s *Store) insertDevice(ctx context.Context, tx txRunner, device domain.Device) error {
+	return s.writeDevice(ctx, tx, device, ` ON CONFLICT(id) DO NOTHING`)
+}
+
+func (s *Store) writeDevice(ctx context.Context, tx txRunner, device domain.Device, onConflict string) error {
+	query := `INSERT INTO devices (id, organisation_id, device_model_id, software_versions, is_gateway) VALUES (?, ?, ?, ?, ?)` + onConflict
+	if s.isPostgres() {
+		query = numberedPlaceholders(query)
 	}
+	result, err := tx.ExecContext(ctx, query,
+		device.ID,
+		device.OrganisationID,
+		device.DeviceModelID,
+		softwareVersionsValue(device.SoftwareVersions),
+		device.IsGateway,
+	)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (s *Store) upsertMQTTCredential(ctx context.Context, tx txRunner, credential domain.DeviceMQTTCredential) error {

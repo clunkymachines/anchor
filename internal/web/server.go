@@ -1191,6 +1191,10 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// deviceIDInUseMessage deliberately does not say which organisation owns the ID.
+const deviceIDInUseMessage = "This device ID is already in use."
+
+// devicesPost only creates devices. It never changes an existing one.
 func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
@@ -1253,7 +1257,7 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		device.IsGateway = r.FormValue("is_gateway") == "on"
-		if err := s.store.SaveDeviceWithMQTTCredential(r.Context(), domain.DeviceWithMQTTCredential{
+		if err := s.store.CreateDeviceWithMQTTCredential(r.Context(), domain.DeviceWithMQTTCredential{
 			Device: device,
 			Credential: domain.DeviceMQTTCredential{
 				DeviceID:     deviceID,
@@ -1261,7 +1265,10 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 				PasswordHash: string(passwordHash),
 				Enabled:      true,
 			},
-		}); err != nil {
+		}); errors.Is(err, db.ErrConflict) {
+			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, deviceIDInUseMessage)
+			return
+		} else if err != nil {
 			http.Error(w, "device with mqtt credential error", http.StatusInternalServerError)
 			return
 		}
@@ -1275,7 +1282,7 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		credential, err := s.store.SaveDeviceWithCoAPCredential(r.Context(), domain.DeviceWithCoAPCredential{
+		credential, err := s.store.CreateDeviceWithCoAPCredential(r.Context(), domain.DeviceWithCoAPCredential{
 			Device: device,
 			Credential: domain.CoAPCredential{
 				DeviceID:    deviceID,
@@ -1284,6 +1291,10 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 				Enabled:     true,
 			},
 		})
+		if errors.Is(err, db.ErrConflict) {
+			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, deviceIDInUseMessage)
+			return
+		}
 		if err != nil {
 			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, "Could not create the CoAP credential. Check that its identity is valid and unique.")
 			return
@@ -1301,7 +1312,10 @@ func (s *Server) devicesPost(w http.ResponseWriter, r *http.Request) {
 			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, "API devices cannot have MQTT, CoAP, or gateway settings.")
 			return
 		}
-		if err := s.store.SaveDevice(r.Context(), device); err != nil {
+		if err := s.store.CreateDevice(r.Context(), device); errors.Is(err, db.ErrConflict) {
+			s.renderDeviceNewForOrganisationWithError(w, r, shell, organisationID, deviceIDInUseMessage)
+			return
+		} else if err != nil {
 			http.Error(w, "device save error", http.StatusInternalServerError)
 			return
 		}

@@ -26,7 +26,19 @@ func (s *Store) CreateCoAPCredential(ctx context.Context, credential domain.CoAP
 	return s.loadCoAPCredential(ctx, credential.DeviceID, credential.PSK)
 }
 
+// SaveDeviceWithCoAPCredential creates a device or updates it within its own
+// organisation. It returns ErrConflict when another organisation owns the ID.
 func (s *Store) SaveDeviceWithCoAPCredential(ctx context.Context, cfg domain.DeviceWithCoAPCredential) (domain.CoAPCredential, error) {
+	return s.saveDeviceWithCoAPCredential(ctx, cfg, s.upsertDevice)
+}
+
+// CreateDeviceWithCoAPCredential returns ErrConflict when the ID already exists
+// in any organisation.
+func (s *Store) CreateDeviceWithCoAPCredential(ctx context.Context, cfg domain.DeviceWithCoAPCredential) (domain.CoAPCredential, error) {
+	return s.saveDeviceWithCoAPCredential(ctx, cfg, s.insertDevice)
+}
+
+func (s *Store) saveDeviceWithCoAPCredential(ctx context.Context, cfg domain.DeviceWithCoAPCredential, writeDevice deviceWriter) (domain.CoAPCredential, error) {
 	var normalizedTags []string
 	if cfg.Device.Tags != nil {
 		var err error
@@ -49,7 +61,7 @@ func (s *Store) SaveDeviceWithCoAPCredential(ctx context.Context, cfg domain.Dev
 	}
 	defer tx.Rollback()
 
-	if err := s.upsertDevice(ctx, tx, cfg.Device); err != nil {
+	if err := writeDevice(ctx, tx, cfg.Device); err != nil {
 		return domain.CoAPCredential{}, err
 	}
 	if err := s.upsertCoAPCredential(ctx, tx, credential); err != nil {
