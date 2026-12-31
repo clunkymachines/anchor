@@ -559,11 +559,12 @@ type scanRunView struct {
 }
 
 type releaseOptionView struct {
-	ID        int64
-	ModelName string
-	Version   string
-	Label     string
-	Selected  bool
+	ID            int64
+	DeviceModelID int64
+	ModelName     string
+	Version       string
+	Label         string
+	Selected      bool
 }
 
 type deviceModelOptionView struct {
@@ -1546,6 +1547,9 @@ func (s *Server) deviceTaskPost(w http.ResponseWriter, r *http.Request) {
 			err = validateCoAPTaskParameters(taskType, parametersJSON)
 		}
 	}
+	if err == nil && taskType == domain.TaskTypeFOTA {
+		err = s.validateDeviceFOTARelease(r.Context(), deviceID, organisationID, parametersJSON)
+	}
 	if err != nil {
 		s.renderDeviceTaskNewWithError(w, r, shell, deviceID, organisationID, taskType, err.Error())
 		return
@@ -1612,6 +1616,26 @@ func (s *Server) taskParametersFromForm(r *http.Request, taskType string, organi
 	default:
 		return "", nil
 	}
+}
+
+// validateDeviceFOTARelease refuses firmware built for another device model.
+func (s *Server) validateDeviceFOTARelease(ctx context.Context, deviceID string, organisationID int64, parametersJSON string) error {
+	params, err := domain.ParseFOTATaskParameters(parametersJSON)
+	if err != nil {
+		return err
+	}
+	release, err := s.store.SoftwareRelease(ctx, params.ReleaseID, organisationID)
+	if err != nil {
+		return errors.New("release query error")
+	}
+	device, err := s.store.DeviceDetail(ctx, deviceID, organisationID)
+	if err != nil {
+		return errors.New("device query error")
+	}
+	if release.DeviceModelID != device.Device.DeviceModelID {
+		return errors.New("this release is made for another device model")
+	}
+	return nil
 }
 
 func validateCoAPTaskParameters(taskType, parametersJSON string) error {
@@ -4090,9 +4114,14 @@ func (s *Server) loadDeviceTaskLaunchPageData(ctx context.Context, shell shellPa
 	connectivity := deviceConnectivity(detail.Device, time.Now())
 	var releases []releaseOptionView
 	if taskType == domain.TaskTypeFOTA {
-		releases, err = s.loadReleaseOptions(ctx, organisationID)
+		options, err := s.loadReleaseOptions(ctx, organisationID)
 		if err != nil {
 			return deviceTaskLaunchPageData{}, err
+		}
+		for _, option := range options {
+			if option.DeviceModelID == detail.Device.DeviceModelID {
+				releases = append(releases, option)
+			}
 		}
 	}
 
@@ -4297,10 +4326,11 @@ func (s *Server) loadReleaseOptions(ctx context.Context, organisationID int64) (
 	options := make([]releaseOptionView, 0, len(releases))
 	for _, release := range releases {
 		options = append(options, releaseOptionView{
-			ID:        release.ID,
-			ModelName: release.DeviceModelName,
-			Version:   release.Version,
-			Label:     strings.TrimSpace(release.DeviceModelName + " " + release.Version),
+			ID:            release.ID,
+			DeviceModelID: release.DeviceModelID,
+			ModelName:     release.DeviceModelName,
+			Version:       release.Version,
+			Label:         strings.TrimSpace(release.DeviceModelName + " " + release.Version),
 		})
 	}
 	return options, nil
